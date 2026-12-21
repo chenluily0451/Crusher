@@ -1,0 +1,11 @@
+{
+  "projectname": "Crusher",
+  "description": "万物粉碎机 · 静态场景预览",
+  "miniprogramRoot": "minigame/",
+  "compileType": "game",
+  "appid": "touristappid",
+  "setting": {
+    "es6": true,
+    "minified": true
+  }
+}
