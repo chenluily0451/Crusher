@@ -11,6 +11,7 @@ const Crusher = (() => {
   const skew = x => (470 - x) * 0.00060 + (x < 470 ? 0.09 : -0.09)
   const rearY = 749
   const tipRadius = 138
+  const events = ['split', 'slip', 'burst', 'nibble']
   function toothAt(i, angle) {
     const a = phase(angle, i)
     const pass = Math.round(a / pitch)
@@ -33,6 +34,12 @@ const Crusher = (() => {
       tilt: random() * 0.46 - 0.23, roll: 0.23, tumble: 0, omega: 0, stage: 'fall', bounced: false,
       random, bites: [], passes: [], teeth: 0, remaining: 1
     }
+    // Draw once per melon, not per frame. A cancelled drag doesn't consume a turn.
+    const choices = events.filter(name => name !== m.lastEvent)
+    const f = m.fruit
+    f.event = choices[Math.floor(random()*choices.length)]
+    f.trigger = 0.36 + random()*0.54
+    f.pace = 0.9 + random()*0.2
     m.tray = m.tray.slice(-18)
   }
 
@@ -67,6 +74,10 @@ const Crusher = (() => {
       slope:(rnd()-0.5)*0.72, emitted:0, cuts:[],
       tear:Array.from({length:11},()=>rnd()-0.5)
     }
+    if (f.event==='nibble') {
+      bite.width*=0.69
+      bite.depth*=0.62
+    }
     // Capture the intact material under this particular hook, including
     // the edge of any older notch. A passing tooth cannot undo an earlier cut.
     for (const col of f.columns) {
@@ -82,6 +93,7 @@ const Crusher = (() => {
       bite.cuts.push({col, skin:col.skin, pulp:col.pulp,
         peel:Math.max(0,col.skin-skin)*weight, scoop:Math.max(0,col.pulp-pulp)*weight})
     }
+    if (!f.teeth) f.firstCatch = angle
     f.teeth++
     f.bites.push(bite)
     f.contact = tip.x
@@ -193,20 +205,158 @@ const Crusher = (() => {
     }
   }
 
+  function scatter(m,f,x,y,force) {
+    for (let i=0;i<16;i++) {
+      const rnd=f.random
+      const type=i%4===0 ? 4 : i%3===0 ? 1 : 3
+      m.pieces.push({x,y,type,size:type===4 ? 13 : 13+rnd()*30,
+        vx:(rnd()-0.5)*880*force,vy:-(240+rnd()*640)*force,
+        spin:rnd()*16-8,angle:rnd()*6,age:0,bounces:0,floor:810+rnd()*35,out:rnd()<0.55})
+    }
+  }
+
+  function finishCuts(m,f,cue) {
+    for (const bite of f.bites) tear(m,f,bite,cue)
+    f.bites = f.bites.filter(b=>m.angle-b.angle<0.5)
+  }
+
+  function split(m,f,cue) {
+    const lead=f.random()<0.5 ? -1 : 1
+    const span=f.r*(0.42+0.16*f.random())
+    const center=clamp(f.x,108+f.r+span,833-f.r-span)
+    f.halves=[-1,1].map(side=>{
+      // The outer half keeps its existing bites. The inner half projects the
+      // newly exposed cut face as it tips toward the camera.
+      const width=span*(0.74+f.random()*0.18)
+      const columns=f.columns.map(col=>{
+        if (col.x*side>=0) return {...col}
+        const rim=f.r*Math.sqrt(Math.max(0,1-(col.x/width)**2))
+        const edge=f.columns[56+side*Math.round(Math.abs(col.x)*0.08)]
+        return {...col,rim,skin:-rim,pulp:clamp(edge.pulp,-rim,rim)}
+      })
+      return {side,columns,width,x:f.x,y:f.y,r:f.r,tilt:f.tilt,roll:f.roll,spin:f.spin,
+        random:f.random,stage:'opening',bites:[],passes:[...f.passes],teeth:0,
+        remaining:0.5,feed:0,omega:0,resistance:0,tug:0,age:0,open:0,
+        startX:center+side*span,startY:f.y+(side===lead?24:0),
+        flight:side===lead?0.32:0.49+f.random()*0.14,pace:side===lead?1.37:1.06}
+    })
+    f.bites=[]
+    m.shake=9
+    cue('split')
+    scatter(m,f,f.x,f.y-0.42*f.r,0.91)
+    for (const side of [-1,1]) spray(m,f,f.x,f.y-f.r*0.5,side*0.55)
+  }
+
+  function feedHalves(m,f,dt,rotation,cue) {
+    let load=0
+    for(const h of f.halves) {
+      if(h.stage==='gone') continue
+      if(h.stage==='opening') {
+        h.age+=dt
+        const u=clamp(h.age/h.flight)
+        h.open=smooth(u*1.55)
+        h.x=f.x+(h.startX-f.x)*h.open
+        h.y=f.y+(h.startY-f.y)*u-0.5*gravity*h.flight*h.flight*u*(1-u)
+        if(u===1) {
+          h.stage='grip'
+          m.shake=3
+          cue('thump')
+        }
+        load+=10
+      } else load+=feed(m,h,dt,rotation,cue)*0.52
+    }
+    f.remaining=f.halves[0].remaining+f.halves[1].remaining
+    if(f.halves.every(h=>h.stage==='gone')) m.fruit=null
+    return load
+  }
+
+  // Only a hook under load can start a surprise. Its clock advances with
+  // the shafts, so pauses and slow motion preserve the fracture sequence.
+  function surprise(m,f,dt,cue) {
+    const elapsed=m.angle-f.firstCatch
+    if(f.event==='split') {
+      if(!f.seam) {
+        const base=clamp(f.contact-f.x,-65,65)
+        f.seam=Array.from({length:23},(_,i)=>
+          base*(1-smooth(i/11))+Math.sin(i*0.74)*7+(f.random()-0.5)*22)
+      }
+      f.crack=smooth((elapsed-f.trigger)/0.145)
+      if(f.crack>=1) split(m,f,cue)
+      return
+    }
+    if(f.event==='slip') {
+      if(!f.flight) {
+        f.flight=0.39+f.random()*0.15
+        const dir=f.x<365 ? 1 : f.x>576 ? -1 : f.contact<f.x ? 1 : -1
+        f.shift=clamp(f.x+dir*(85+f.random()*75),302,639)-f.x
+        f.launchX=f.x
+        f.launchY=f.y
+        f.age=0
+        f.bites=[]
+        cue('crack')
+      }
+      f.age+=dt
+      const u=clamp(f.age/f.flight)
+      f.x=f.launchX+f.shift*u
+      f.y=f.launchY-0.5*gravity*f.flight*f.flight*u*(1-u)
+      f.tilt+=f.shift*dt/(f.flight*f.r)
+      if(u===1) {
+        f.startX=f.x
+        f.done=true
+        m.shake=6
+        cue('thump')
+      }
+      return 12
+    }
+    if(f.event==='burst') {
+      const u=(elapsed-f.trigger)/0.42
+      f.squeeze=smooth(u)
+      // The shafts slow down but still finish the cuts already in progress.
+      finishCuts(m,f,cue)
+      if(u<1) return 98
+      f.done=true
+      f.surge=1
+      m.shake=10
+      cue('burst')
+      // Rip the skin open above the hook. This vent stays torn after the jet.
+      const offset=clamp(f.contact-f.x,-52,52)
+      for(const col of f.columns) {
+        const u=(col.x-offset)/76
+        if(Math.abs(u)>1) continue
+        const notch=f.r*(0.74-1.43*(1-u*u))+col.grain*4
+        col.skin=Math.max(-col.rim,Math.min(col.skin,notch))
+      }
+      const x=f.x+offset, y=f.y-f.r*0.21
+      scatter(m,f,x,y,1.12)
+      for(const dir of [-1,-0.36,0.36,1]) spray(m,f,x+dir*28,y,dir)
+    }
+  }
+
   function feed(m, f, dt, rotation, cue) {
+    if(f.halves) return feedHalves(m,f,dt,rotation,cue)
+    if(!f.side && f.event!=='nibble' && !f.done && f.teeth && m.angle-f.firstCatch>=f.trigger) {
+      const load=surprise(m,f,dt,cue)
+      if(load!=null) return load
+      if(f.halves) return 21
+    }
     // After the first puncture, the rind is pinned to the cutting face.
     f.omega *= Math.exp(-dt*(f.teeth ? 11 : 3.2))
     f.roll += f.omega*dt
     f.resistance *= Math.exp(-dt*5)
     f.tug *= Math.exp(-dt*4)
     // Feed is coupled to shaft travel, with a short pull after each catch.
-    const pull = 0.5 + f.resistance*1.16
+    let pull = (0.5 + f.resistance*1.16)*f.pace
+    if(f.event==='nibble') pull=f.pace*(0.38+1.07*f.resistance)
+    if(f.surge) {
+      pull+=3.3*f.surge
+      f.surge*=Math.exp(-dt*5)
+      f.squeeze*=Math.exp(-dt*15)
+    }
     f.feed += rotation * (f.teeth ? 117*pull : 48)
     f.y = f.startY + f.feed
     f.x += dt * (f.tug*7 + (f.startX-f.x)*1.5)
     for (let i=0; i<hubs.length; i++) catchTooth(f,m.angle,i,toothAt(i,m.angle))
-    for (const bite of f.bites) tear(m,f,bite,cue)
-    f.bites = f.bites.filter(b=>m.angle-b.angle<0.5)
+    finishCuts(m,f,cue)
     let area = 0
     for (const c of f.columns) area += Math.max(0,Math.min(c.pulp,844-f.y)+c.rim)
     f.remaining=clamp(area * (f.r/56) / (Math.PI*f.r*f.r))
@@ -222,7 +372,8 @@ const Crusher = (() => {
           size:clamp(h+12,19,53),vx:(f.random()-0.5)*95,vy:110,
           angle:f.random()*6,spin:f.random()*7-3,age:0,bounces:0,floor:841,out:true})
       }
-      m.fruit=null
+      if(f.side) f.stage='gone'
+      else m.fruit=null
     }
     return load
   }
@@ -322,6 +473,7 @@ const Crusher = (() => {
         if (f.y + f.r >= 710) {
           f.y = 710 - f.r
           if (!f.bounced) {
+            m.lastEvent=f.event
             f.bounced = true
             f.vy *= -0.34
             f.vx *= -0.58

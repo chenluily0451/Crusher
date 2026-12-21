@@ -11,7 +11,8 @@ function crusherSound(create) {
     if (!ctx || !ctx.createBuffer) return
     const [length, bass, volume, grit] = {
       thump:[0.23,146,0.48,0.12], crack:[0.105,230,0.23,0.82],
-      chew:[0.21,115,0.31,0.68]
+      chew:[0.21,115,0.31,0.68], split:[0.29,174,0.55,0.69],
+      burst:[0.42,93,0.46,0.5]
     }[name]
     const hz=ctx.sampleRate
     const buf=ctx.createBuffer(1,Math.floor(hz*length),hz)

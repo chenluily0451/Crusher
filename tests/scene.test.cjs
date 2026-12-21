@@ -14,7 +14,7 @@ function crush(x, seed, initialAngle = 0) {
   const events = []
   drop(m, x, 230, seeded(seed))
   let impact
-  for (let i=0;i<420;i++) {
+  for (let i=0;i<540;i++) {
     advance(m,1/60, name => {
       events.push(name)
       if(name==='crack' && !impact) {
@@ -82,14 +82,19 @@ test('slow motion, reset and static inventory items', () => {
 test('many consecutive drops do not accumulate debris indefinitely', () => {
   const m=machine()
   const rnd=seeded(518)
+  const seen=new Set()
   for(let i=0;i<40;i++) {
+    const previous=m.lastEvent
     drop(m,150+rnd()*600,120+rnd()*300,rnd)
-    advance(m,7)
+    assert.notEqual(m.fruit.event,previous)
+    seen.add(m.fruit.event)
+    advance(m,9)
     assert.equal(m.fruit,null)
     assert.equal(m.pieces.length,0)
     assert.ok(m.tray.length<=36)
     assert.ok(m.coating.length>0 && m.coating.length<=56)
   }
+  assert.deepEqual(seen,new Set(['nibble','slip','burst','split']))
 })
 
 for (const size of [[375,667,0,0], [390,844,47,34], [430,932,59,34], [320,568,20,0], [1280,800,0,0]]) {
@@ -109,16 +114,18 @@ for (const size of [[375,667,0,0], [390,844,47,34], [430,932,59,34], [320,568,20
 
 test('rind recedes at the actual tip before flesh tears, leaving untouched areas intact', () => {
   const m=machine()
-  drop(m,470,260,seeded(251))
+  drop(m,470,260,seeded(9))
   const f=m.fruit
+  assert.equal(f.event,'nibble')
   let firstPeel, firstPulp, prior
   const hits=new Set()
   const blades=new Set()
   let attached=false
-  for (let tick=0; tick<840 && m.fruit; tick++) {
+  for (let tick=0; tick<1080 && m.fruit; tick++) {
     advance(m,1/120)
     if (!f.columns) continue
     for (const b of f.bites) {
+      assert.ok(b.width<66 && b.depth<86)
       if (hits.has(b)) continue
       const tip=toothAt(b.blade,b.angle)
       assert.ok(Math.abs(tip.x-(f.x+b.x))<0.01)
@@ -151,6 +158,66 @@ test('rind recedes at the actual tip before flesh tears, leaving untouched areas
   assert.ok(blades.size>=3 && hits.size>=6)
   assert.ok(attached)
   assert.ok(f.remaining<0.028)
+  assert.equal(m.fruit,null)
+})
+
+test('a growing seam separates into two pieces that land and feed independently', () => {
+  const m=machine(), cues=[]
+  drop(m,470,260,seeded(2))
+  const f=m.fruit
+  let cracked=false, airborne=false, offset=false, alone=false
+  for(let i=0;i<1080 && m.fruit;i++) {
+    advance(m,1/120,name=>cues.push(name))
+    if(f.crack>0 && !f.halves) cracked=true
+    if(!f.halves) continue
+    const [left,right]=f.halves
+    assert.ok(cracked && f.teeth>0)
+    assert.notEqual(left.columns[56],right.columns[56])
+    airborne ||= left.y<f.y && right.y<f.y && right.x-left.x>60
+    offset ||= left.stage!==right.stage && [left.stage,right.stage].includes('opening')
+    alone ||= (left.stage==='gone')!==(right.stage==='gone')
+  }
+  assert.equal(cues.filter(name=>name==='split').length,1)
+  assert.ok(airborne && offset && alone)
+  assert.ok(f.halves.every(h=>h.teeth>0 && h.stage==='gone'))
+  assert.equal(m.fruit,null)
+})
+
+test('a slipped melon travels sideways without new cuts until it lands', () => {
+  const m=machine()
+  drop(m,470,260,seeded(8))
+  const f=m.fruit
+  let teeth, lift=0
+  for(let i=0;i<1080 && m.fruit;i++) {
+    advance(m,1/120)
+    if(!f.flight || f.done) continue
+    teeth ??= f.teeth
+    assert.equal(f.teeth,teeth)
+    lift=Math.max(lift,f.launchY-f.y)
+  }
+  assert.ok(f.done && lift>35 && Math.abs(f.startX-f.launchX)>75)
+  assert.ok(f.teeth>teeth)
+  assert.equal(m.fruit,null)
+})
+
+test('a pressure burst follows a heavy load, opens the rind and sends jets both ways', () => {
+  const m=machine(), cues=[]
+  drop(m,470,260,seeded(251))
+  const f=m.fruit
+  let peak=0, squeezed=false, sprayed=false
+  for(let i=0;i<1080 && m.fruit;i++) {
+    advance(m,1/120,name=>cues.push(name))
+    if(f.squeeze>0.8 && !f.done) squeezed=true
+    peak=Math.max(peak,m.load)
+    if(f.done && !sprayed) {
+      const jets=m.pieces.filter(p=>p.jet && p.age<0.01)
+      assert.ok(jets.some(p=>p.vx<0) && jets.some(p=>p.vx>0))
+      assert.ok(f.columns.some(c=>c.skin<-100 && c.pulp>0))
+      sprayed=true
+    }
+  }
+  assert.ok(peak>90 && squeezed && sprayed)
+  assert.equal(cues.filter(n=>n==='burst').length,1)
   assert.equal(m.fruit,null)
 })
 

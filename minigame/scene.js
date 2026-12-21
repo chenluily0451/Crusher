@@ -301,10 +301,61 @@ function makeRind() {
   }
 }
 
+function fracture(c,f) {
+  const r=f.r
+  c.beginPath()
+  for(let i=0;i<f.seam.length*f.crack;i++) {
+    const y=r*(0.83-1.82*i/(f.seam.length-1))
+    const x=f.seam[i]
+    c.lineTo(x,y)
+    if(i===10 || i===16) {
+      const dir=i===10?1:-1
+      c.lineTo(x+dir*19,y-8)
+      c.lineTo(x+dir*32,y-32)
+      c.moveTo(x,y)
+    }
+  }
+  for(const [w,color] of [[9,'#e9ce8b'],[6,'#421b11'],[3,'#cf2923']]) {
+    c.lineWidth=w*f.crack
+    c.strokeStyle=color
+    c.stroke()
+  }
+}
+
+function splitFace(c,images,f) {
+  if(f.open<=0) return
+  c.save()
+  contour(c,f.columns,'pulp')
+  c.clip()
+  c.scale(f.side*f.width*f.open/f.r,1)
+  // A wet, oblique cross section. Mirror the seed pattern on opposite sides.
+  chunk(c,images.pulp,0,0,0,f.r*2.02,f.tilt)
+  const shade=c.createLinearGradient(-f.r,0,f.r,0)
+  shade.addColorStop(0,'rgba(58,2,3,.48)')
+  shade.addColorStop(0.55,'rgba(255,95,62,.03)')
+  shade.addColorStop(1,'rgba(255,192,141,.24)')
+  c.beginPath()
+  c.arc(0,0,f.r*0.98,0,Math.PI*2)
+  c.fillStyle=shade
+  c.fill()
+  c.restore()
+}
+
 function melon(c, images, f, angle) {
   const {x,y,r,columns}=f
   c.save()
   c.translate(x,y)
+  if(f.squeeze) {
+    c.translate(0,r*0.18*f.squeeze)
+    c.scale(1+f.squeeze*0.095,1-f.squeeze*0.18)
+  }
+  if(f.side) {
+    c.transform(1,0,-f.side*0.16*Math.sin(Math.PI*f.age/f.flight),1,0,0)
+    c.save()
+    c.beginPath()
+    c.rect(f.side===1 ? 0 : -r-10,-r-10,r+10,2*r+20)
+    c.clip()
+  }
   const skin=()=>{
     c.save()
     if (images.rind) images.rind(c,f)
@@ -314,7 +365,7 @@ function melon(c, images, f, angle) {
     }
     c.restore()
   }
-  if (!columns || !f.teeth) {
+  if (!columns || (!f.teeth && !f.side)) {
     skin()
     c.restore()
     return
@@ -360,6 +411,11 @@ function melon(c, images, f, angle) {
   c.clip()
   skin()
   for(const bite of f.bites) scar(c,f,bite,angle)
+  if(f.crack) fracture(c,f)
+  if(f.side) {
+    c.restore()
+    splitFace(c,images,f)
+  }
   c.restore()
 }
 
@@ -453,10 +509,11 @@ function fibres(c, f, p) {
 
 function cutterScene(c, images, state) {
   const m = state.machine
-  const f = m.fruit
   const t = m.angle
   rollers.draw(c,images.machine,m,false,physics,images.pulp)
-  if (f) {
+  const bodies=m.fruit ? m.fruit.halves || [m.fruit] : []
+  for (const f of bodies) {
+    if(f.stage==='gone') continue
     c.save()
     c.globalAlpha=physics.smooth(f.remaining*5)*physics.smooth((f.y+f.r-460)/235)
     c.translate(f.x,745)
@@ -477,7 +534,7 @@ function cutterScene(c, images, state) {
     melon(c,images,f,t)
     c.restore()
     for (const bite of f.bites) rollers.lip(c,images.machine,m,physics,bite)
-    for (const p of m.pieces) {
+    if(!f.flight || f.age>=f.flight) for (const p of m.pieces) {
       if (p.track && p.track.strand && p.track.fruit===f && f.columns && p.age<0.44) fibres(c,f,p)
     }
   }
