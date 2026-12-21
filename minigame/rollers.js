@@ -13,7 +13,7 @@ const Rollers = (() => {
     const skew = engine.skew(x)
     for (let i = 0; i < 4; i++) {
       for (const [t, radius] of profile) {
-        const r = radius ?? engine.tipRadius
+        const r = radius == null ? engine.tipRadius : radius
         const angle = a - i * Math.PI / 2 - t
         const z = r * Math.cos(angle)
         points.push({x: x + skew * z, y: sign * r * Math.sin(angle), z})

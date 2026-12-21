@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0d0e10">
+<link rel="icon" href="data:,">
 <title>万物粉碎机 · 西瓜粉碎实验</title>
 <style>
   * {box-sizing:border-box}
@@ -12,42 +13,80 @@
         height:100vh; height:100dvh; padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
   canvas {display:block; width:100%; height:100%; min-height:0; min-width:0; cursor:pointer; touch-action:none;
           user-select:none; -webkit-user-select:none}
-  output {position:absolute; pointer-events:none}
+  output {position:fixed; top:45%; left:50%; transform:translate(-50%,-50%); width:90%;
+          text-align:center; font-weight:bold; text-shadow:0 2px 6px #000}
+  output button {display:block; margin:16px auto; background:#ffcc62; color:#231905;
+                 border:0; border-radius:8px; font:bold 16px sans-serif; padding:12px 24px}
 </style>
 </head>
 <body>
 <canvas aria-label="万物粉碎机，点击或拖动投放西瓜，数字 1 至 6 选物品，左方向键清空，右方向键慢放，空格暂停"></canvas>
 <output>正在载入粉碎机…</output>
+<script>
+  // Start the watchdog before any game scripts. Even a failed download or
+  // syntax error in an old WebView should leave a working retry button.
+  var statusLine = document.querySelector('output')
+  function showRetry(message) {
+    if (!statusLine.parentNode) return
+    clearTimeout(bootTimer)
+    statusLine.textContent = message
+    var retry = document.createElement('button')
+    retry.textContent = '重新加载'
+    retry.onclick = function () { location.replace(location.pathname + '?retry=' + Date.now()) }
+    statusLine.appendChild(retry)
+  }
+  function bootError() { showRetry('游戏启动失败，请重试或用系统浏览器打开') }
+  window.addEventListener('error', bootError)
+  var bootTimer = setTimeout(function () { showRetry('加载时间较长，可以继续等待或重试') }, 15000)
+</script>
 <script src="minigame/crush.js"></script>
 <script src="minigame/rollers.js"></script>
 <script src="minigame/sound.js"></script>
 <script src="minigame/scene.js"></script>
 <script>
   const screenCanvas = document.querySelector('canvas')
-  const statusLine = document.querySelector('output')
-  const sound = crusherSound(() => new AudioContext())
-  const preview = mount(screenCanvas, () => new Image(), 'minigame/assets/', true, sound.cue)
+  const sound = crusherSound(() => new (window.AudioContext || window.webkitAudioContext)())
+  const packedAssets = {}
+  const preview = mount(screenCanvas, () => new Image(), 'minigame/assets/', true, sound.cue, packedAssets)
   function updateSize() {
-    preview.resize(screenCanvas.clientWidth, screenCanvas.clientHeight, devicePixelRatio)
+    const width=screenCanvas.clientWidth || window.innerWidth
+    const height=screenCanvas.clientHeight || window.innerHeight
+    if (width && height) preview.resize(width, height, window.devicePixelRatio || 1)
   }
   updateSize()
-  new ResizeObserver(updateSize).observe(screenCanvas)
-  preview.loaded.then(() => statusLine.remove()).catch(e => { statusLine.textContent = e.message })
-  screenCanvas.addEventListener('pointerdown', e => {
-    if (!e.isPrimary || e.button !== 0) return
-    sound.unlock()
-    screenCanvas.setPointerCapture(e.pointerId)
-    preview.down(e.offsetX, e.offsetY)
-  })
-  screenCanvas.addEventListener('pointermove', e => {
-    if (e.isPrimary) preview.move(e.offsetX,e.offsetY)
-  })
-  screenCanvas.addEventListener('pointerup', e => {
-    if (e.isPrimary) preview.up()
-  })
-  screenCanvas.addEventListener('lostpointercapture', e => {
-    if (e.isPrimary) preview.up(true)
-  })
+  if (typeof ResizeObserver === 'function') new ResizeObserver(updateSize).observe(screenCanvas)
+  else window.addEventListener('resize', updateSize)
+  if (window.PointerEvent) {
+    screenCanvas.addEventListener('pointerdown', e => {
+      if (!e.isPrimary || e.button !== 0) return
+      sound.unlock()
+      if (screenCanvas.setPointerCapture) screenCanvas.setPointerCapture(e.pointerId)
+      preview.down(e.offsetX, e.offsetY)
+    })
+    screenCanvas.addEventListener('pointermove', e => {
+      if (e.isPrimary) preview.move(e.offsetX,e.offsetY)
+    })
+    screenCanvas.addEventListener('pointerup', e => {
+      if (e.isPrimary) preview.up()
+    })
+    for (const event of ['pointercancel','lostpointercapture']) {
+      screenCanvas.addEventListener(event, e => { if (e.isPrimary) preview.up(true) })
+    }
+  } else {
+    function touch(e) {
+      e.preventDefault()
+      const finger=e.touches[0]
+      if (!finger || e.touches.length!==1) return
+      const rect=screenCanvas.getBoundingClientRect()
+      if (e.type==='touchstart') sound.unlock()
+      const action=e.type==='touchstart' ? preview.down : preview.move
+      action(finger.clientX-rect.left, finger.clientY-rect.top)
+    }
+    screenCanvas.addEventListener('touchstart',touch,{passive:false})
+    screenCanvas.addEventListener('touchmove',touch,{passive:false})
+    screenCanvas.addEventListener('touchend',()=>preview.up())
+    screenCanvas.addEventListener('touchcancel',()=>preview.up(true))
+  }
   document.addEventListener('visibilitychange', () => {
     preview.visibility(!document.hidden)
   })
@@ -57,6 +96,11 @@
     if (action) preview.activate(action)
     if (/^[1-6]$/.test(e.key)) preview.activate(Number(e.key) - 1)
   })
+  preview.loaded.then(() => {
+    clearTimeout(bootTimer)
+    window.removeEventListener('error', bootError)
+    statusLine.remove()
+  }).catch(e => showRetry(e.message || '游戏启动失败'))
 </script>
 </body>
 </html>

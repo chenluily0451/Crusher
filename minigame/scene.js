@@ -1,5 +1,6 @@
-const physics = typeof require === 'function' ? require('./crush.js') : Crusher
-const rollers = typeof require === 'function' ? require('./rollers.js') : Rollers
+// An in-app browser can inject its own require(). Prefer the loaded game scripts.
+const physics = typeof Crusher !== 'undefined' ? Crusher : require('./crush.js')
+const rollers = typeof Rollers !== 'undefined' ? Rollers : require('./rollers.js')
 // Logical units match the 941-pixel-wide plate. Both hosts render the same scene.
 const WIDTH = 941
 const ASSETS = { machine: 'machine.jpg', pulp: 'pulp.png', items: 'items.png' }
@@ -191,11 +192,11 @@ function scar(c, f, bite, angle) {
 
 // Orthographic sphere. The surface map is indexed by axial position and
 // longitude around the horizontal roller axis. Light stays in camera space.
-function makeRind() {
+function makeRind(browser) {
   const n=320, turns=1024
   let canvas, ctx, frame
   try {
-    canvas=typeof wx!=='undefined' && wx.createOffscreenCanvas ?
+    canvas=!browser && typeof wx!=='undefined' && wx.createOffscreenCanvas ?
       wx.createOffscreenCanvas({type:'2d',width:n,height:n}) :
       typeof document!=='undefined' ? document.createElement('canvas') : null
     if (!canvas) return null
@@ -203,7 +204,7 @@ function makeRind() {
     ctx=canvas.getContext('2d')
     if (!ctx || !ctx.createImageData || !ctx.putImageData) return null
     frame=ctx.createImageData(n,n)
-  } catch {
+  } catch (_) {
     // Some mini-game runtimes expose an offscreen canvas without 2D support.
     return null
   }
@@ -661,9 +662,9 @@ function actionAt(l, x, y, browser) {
   return null
 }
 
-function mount(canvas, createImage, prefix, browser = false, cue = () => {}) {
+function mount(canvas, createImage, prefix, browser = false, cue = () => {}, packed = {}) {
   const state=initialState()
-  const images={rind:makeRind()}
+  const images={rind:makeRind(browser)}
   let l,dpr,ready=false,previous,drag,hidden=false
   function draw() {
     if (l && ready) render(canvas, images, state, l, dpr, browser)
@@ -725,8 +726,14 @@ function mount(canvas, createImage, prefix, browser = false, cue = () => {}) {
   const loaded = Promise.all(Object.keys(ASSETS).map(key => new Promise((resolve, reject) => {
     const image = images[key] = createImage()
     image.onload = resolve
-    image.onerror = () => reject(new Error('无法加载 ' + ASSETS[key]))
-    image.src = prefix + ASSETS[key]
+    const original=prefix+ASSETS[key]
+    const fail=()=>reject(new Error('无法加载 ' + ASSETS[key]))
+    // Older WebViews may not decode WebP. Retain the PNG/JPEG source.
+    image.onerror = packed[key] ? () => {
+      image.onerror=fail
+      image.src=original
+    } : fail
+    image.src = packed[key] || original
   }))).then(() => { ready=true;draw();if (!hidden) raf=requestAnimationFrame(frame) })
   return { resize, loaded, activate, down, move, up,
     visibility(visible) {

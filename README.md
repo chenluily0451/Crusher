@@ -22,3 +22,7 @@
 模型使用二维截面近似材料破坏，未模拟完整软体和流体。负载表为演示值。见 [素材提示词](output/imagegen/scene-prompts.md) 和 [最初概念图](output/imagegen/crusher-watermelon.png)。
 
 运行 `node --test tests/*.cjs` 检查投放差异、重复投放、状态控制和屏幕适配。
+
+## 发布浏览器版
+
+使用 Node.js 22，首次构建前运行 `npm install --no-save --package-lock=false sharp@0.35.6`。运行 `node build-pages.cjs` 生成 `dist/`，将该目录部署到 Cloudflare Pages 的 `crusher` 项目。网页内嵌脚本和压缩贴图，旧浏览器无法解码 WebP 时会自动请求原图。微信小游戏入口仍使用原图。
