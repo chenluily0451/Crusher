@@ -1,0 +1,32 @@
+minigame/scene.js
+  s_31a42da6f2e4f2::t_79dd284b7c31a2 304-306,310,317,319-343,348-358,368,414-418,514-516
+  s_31a42da6f2e4f2::t_42b7fe2d95b824 307-309,311-316,318,537
+minigame/crush.js
+  s_31a42da6f2e4f2::t_cac2aac174b8a8 14,37-42,77-80,96,208-217,223-277,283-313,316-320,332-333,336,338-341,348-354,375-376,476
+  s_31a42da6f2e4f2::t_2e477b0fe4d0ae 218-222,278-282,314-315,321-331,337,359
+  s_31a42da6f2e4f2::t_4c9b50d2110b18 334
+minigame/sound.js
+  s_31a42da6f2e4f2::t_6d3507147e6c84 14-15
+tests/scene.test.cjs
+  s_31a42da6f2e4f2::t_0b9624d11b37d5 17,85,87,89-91,97,117,119,124,128,164-206,208-211,213-215,217-218,220-222
+  s_31a42da6f2e4f2::t_9b73a837e18549 207,212,216,219
+  s_31a42da6f2e4f2::t_72dd9b2ffdf43d 223
+README.md
+  s_31a42da6f2e4f2::t_9b73a837e18549 3-12
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "12efba6e9a22b5c1f4b5009a75a117078e2724ca",
+  "prompts": {},
+  "sessions": {
+    "s_31a42da6f2e4f2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a297a0-c4e0-7c61-9e27-67ee0dd31bf0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "chenlu <lu.chen@atrenew.com>"
+    }
+  }
+}
