@@ -116,6 +116,19 @@ const Rollers = (() => {
       c.clip()
       c.translate(mark.across,0)
       c.scale(1,mark.stretch)
+      if(mark.paste) {
+        c.lineCap='round'
+        c.beginPath()
+        c.moveTo(-r*0.4,-r*1.9)
+        c.bezierCurveTo(r*1.3,-r,-r,0,r*0.23,r)
+        for(const [width,color] of [[1.45,'#7596a2'],[1.3,'#fcfffe'],[0.45,'#33b7d8']]) {
+          c.lineWidth=r*width
+          c.strokeStyle=color
+          c.stroke()
+        }
+        c.restore()
+        continue
+      }
       // Translucent film dragged in the direction of travel, with ragged margins.
       c.beginPath()
       c.moveTo(-r*0.93,0)

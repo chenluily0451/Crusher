@@ -1,6 +1,7 @@
 // Coordinates are in the machine's native 941 × 1672 space. The two shafts
 // share an angle, with opposite winding. Positive depth faces the player.
 const Crusher = (() => {
+  const media=typeof Materials!=='undefined'?Materials:require('./materials.js')
   const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v))
   const smooth = t => clamp(t) ** 2 * (3 - 2 * clamp(t))
   const gravity = 2380
@@ -23,10 +24,13 @@ const Crusher = (() => {
   }
 
   function machine() {
-    return { angle: 0, load: 0, pieces: [], tray: [], coating: [], shake: 0, fruit: null, speed: 1 }
+    return { angle: 0, load: 0, pieces: [], tray: [], coating: [], shake: 0, fruit: null, speed: 1,
+      history:[], drive:1, effects:[] }
   }
 
-  function drop(m, x, y = 265, random = Math.random) {
+  function drop(m, x, y = 265, random = Math.random, item=0) {
+    if(m.fruit) return
+    if(item) return media.drop(m,item,x,y,random)
     const r = 186 + random() * 29
     m.fruit = {
       x: clamp(x, 312, 629), y: clamp(y, 120, 600 - r), r,
@@ -459,11 +463,13 @@ const Crusher = (() => {
 
   function step(m, dt, cue) {
     const f = m.fruit
-    const rotation = dt * (1.63 - m.load * 0.0094)
+    if(!f || f.item!==5 || f.stage==='fall') m.drive+=(1-m.drive)*Math.min(1,dt*9)
+    const rotation = dt * (1.63 - m.load * 0.0094)*m.drive
     m.angle += rotation
     m.shake *= Math.exp(-12 * dt)
     let load = 0
-    if (f) {
+    if(f && f.item) load=media.step(m,f,dt,rotation,cue,Crusher)
+    else if (f) {
       if (f.stage === 'fall') {
         f.vy += gravity * dt
         f.y += f.vy * dt
@@ -516,6 +522,7 @@ const Crusher = (() => {
     }
     m.load += (load - m.load) * (1 - Math.exp(-dt * 7))
     debris(m, dt)
+    if(m.effects.length) media.debris(m,dt,Crusher)
   }
 
   function advance(m, dt, cue = () => {}) {

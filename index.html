@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0d0e10">
 <link rel="icon" href="data:,">
-<title>万物粉碎机 · 西瓜粉碎实验</title>
+<title>万物粉碎机 · 材质粉碎实验</title>
 <style>
   * {box-sizing:border-box}
   body {margin:0; background:radial-gradient(ellipse at 50% 30%,#35383d,#101114 60%,#07080a);
@@ -20,7 +20,7 @@
 </style>
 </head>
 <body>
-<canvas aria-label="万物粉碎机，点击或拖动投放西瓜，数字 1 至 6 选物品，左方向键清空，右方向键慢放，空格暂停"></canvas>
+<canvas aria-label="万物粉碎机，点击或拖动投放物品，数字 1 至 6 选物品，左方向键清空，右方向键慢放，空格暂停"></canvas>
 <output>正在载入粉碎机…</output>
 <script>
   // Start the watchdog before any game scripts. Even a failed download or
@@ -39,9 +39,11 @@
   window.addEventListener('error', bootError)
   var bootTimer = setTimeout(function () { showRetry('加载时间较长，可以继续等待或重试') }, 15000)
 </script>
+<script src="minigame/materials.js"></script>
 <script src="minigame/crush.js"></script>
 <script src="minigame/rollers.js"></script>
 <script src="minigame/sound.js"></script>
+<script src="minigame/surfaces.js"></script>
 <script src="minigame/scene.js"></script>
 <script>
   const screenCanvas = document.querySelector('canvas')

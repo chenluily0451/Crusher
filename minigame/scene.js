@@ -4,7 +4,8 @@ const rollers = typeof Rollers !== 'undefined' ? Rollers : require('./rollers.js
 // Logical units match the 941-pixel-wide plate. Both hosts render the same scene.
 const WIDTH = 941
 const ASSETS = { machine: 'machine.jpg', pulp: 'pulp.png', items: 'items.png' }
-const SIZES = [585, 436, 449, 556, 452, 495]
+const surfaces = typeof Surfaces !== 'undefined' ? Surfaces : require('./surfaces.js')
+const names = ['西瓜','冰块','手机','篮球','牙膏','钢球']
 const SLOT = 152
 const BUTTONS = [599, 714, 829]
 
@@ -85,39 +86,6 @@ function sprite(c, sheet, item, x, y, size) {
   const cell = sheet.width / 3
   c.drawImage(sheet, item % 3 * cell, Math.floor(item / 3) * cell,
     cell, cell, x - size / 2, y - size / 2, size, size)
-}
-
-function waitingItem(c, sheet, item) {
-  const size = SIZES[item]
-  const y = 742 - size * 0.404
-  c.save()
-  c.translate(470, 719)
-  c.scale(1, 0.32)
-  const shade = c.createRadialGradient(0, 0, 0, 0, 0, size / 2)
-  shade.addColorStop(0, 'rgba(0,0,0,.95)')
-  shade.addColorStop(1, 'rgba(0,0,0,0)')
-  c.fillStyle = shade
-  c.fillRect(-size / 2, -size / 2, size, size)
-  c.restore()
-  // The protruding tips of the rear rotor pass in front of the item.
-  c.save()
-  c.beginPath()
-  c.moveTo(0, 0)
-  c.lineTo(941, 0)
-  c.lineTo(941, 820)
-  for (const [x, top] of [[680,654],[555,630],[459,654],[370,630],[284,654],[180,630]]) {
-    c.lineTo(x + 77, 820)
-    c.lineTo(x + 77, top + 16)
-    c.lineTo(x + 67, top)
-    c.lineTo(x + 20, top)
-    c.quadraticCurveTo(x - 1, top + 38, x, top + 92)
-    c.lineTo(x, 820)
-  }
-  c.lineTo(0, 820)
-  c.closePath()
-  c.clip()
-  sprite(c, sheet, item, 470, y, size)
-  c.restore()
 }
 
 function inventory(c, sheet, selected, l) {
@@ -516,7 +484,7 @@ function cutterScene(c, images, state) {
   for (const f of bodies) {
     if(f.stage==='gone') continue
     c.save()
-    c.globalAlpha=physics.smooth(f.remaining*5)*physics.smooth((f.y+f.r-460)/235)
+    c.globalAlpha=(f.item?1:physics.smooth(f.remaining*5))*physics.smooth((f.y+f.r-460)/235)
     c.translate(f.x,745)
     c.scale(1,0.39)
     const shade=c.createRadialGradient(0,0,10,0,0,f.r*1.42)
@@ -532,20 +500,30 @@ function cutterScene(c, images, state) {
     for(let i=48;i>=0;i--) c.lineTo(i*20,844+11*Math.sin(i*17+t*15))
     c.closePath()
     c.clip()
-    melon(c,images,f,t)
+    if(f.item) surfaces.body(c,images.items,f,sprite)
+    else melon(c,images,f,t)
     c.restore()
     for (const bite of f.bites) rollers.lip(c,images.machine,m,physics,bite)
     if(!f.flight || f.age>=f.flight) for (const p of m.pieces) {
       if (p.track && p.track.strand && p.track.fruit===f && f.columns && p.age<0.44) fibres(c,f,p)
     }
   }
-  if (state.item && state.showItem) waitingItem(c,images.items,state.item)
+  for(const p of m.effects) {
+    if(p.y>790 && p.y<1100 && p.kind!=='spark' && p.kind!=='smoke') surfaces.effect(c,images.items,p,sprite)
+  }
   for (const p of m.pieces) if ((p.bounces || p.track) && p.y>790) particle(c,images.pulp,p)
   rollers.draw(c,images.machine,m,true,physics,images.pulp)
+  surfaces.strands(c,m.effects)
   for (const p of m.pieces) {
     if (p.floor<1500 && !((p.bounces || p.track) && p.y>790)) particle(c,images.pulp,p)
   }
-  for (const p of m.tray) particle(c,images.pulp,p)
+  for(const p of m.effects) {
+    if(p.y<=790 || p.y>1117 || p.kind==='spark' || p.kind==='smoke') surfaces.effect(c,images.items,p,sprite)
+  }
+  for(const p of m.tray) {
+    if(p.kind) surfaces.effect(c,images.items,p,sprite)
+    else particle(c,images.pulp,p)
+  }
   for (const p of m.pieces) if (p.floor>=1500 && p.y>1117) particle(c,images.pulp,p)
 }
 
@@ -558,7 +536,8 @@ function render(canvas, images, state, l, dpr, browser) {
   c.imageSmoothingEnabled = true
   c.save()
   const m=state.machine
-  c.translate(m.shake*Math.sin(m.angle*92), l.y+m.shake*Math.sin(m.angle*130))
+  const shakePhase=m.fruit && m.fruit.rumble || 0
+  c.translate(m.shake*Math.sin(m.angle*92+shakePhase), l.y+m.shake*Math.sin(m.angle*130+shakePhase))
   const head = l.y + l.top / l.scale
   if (head > 0) {
     c.save()
@@ -589,8 +568,8 @@ function render(canvas, images, state, l, dpr, browser) {
     c.font='bold 24px sans-serif'
     c.fillText('慢放',805,1325)
   }
-  if (!state.clean && !state.item && !m.fruit && !m.pieces.length) {
-    const text=m.tray.length?'再投一个西瓜':'点击或拖动投放西瓜'
+  if (!state.clean && !m.fruit && !m.pieces.length && !m.effects.length) {
+    const text=(m.tray.length?'再次投放':'点击或拖动投放')+names[state.item]
     const w=m.tray.length?248:336
     box(c,470-w/2,420,w,66,33,'rgba(15,13,12,.78)','#92764a')
     c.save()
@@ -616,7 +595,7 @@ function render(canvas, images, state, l, dpr, browser) {
 }
 
 function initialState() {
-  return { item: 0, clean: false, showItem: false, paused: false, machine: physics.machine() }
+  return { item: 0, clean: false, paused: false, machine: physics.machine() }
 }
 
 function change(state, action, x=470, y=244) {
@@ -627,20 +606,14 @@ function change(state, action, x=470, y=244) {
   } else if (action==='back') {
     state.machine=physics.machine()
     state.paused=false
-    state.showItem=false
   } else if (action==='next' && state.machine.fruit) {
     state.machine.speed=state.machine.speed===1 ? 0.42 : 1
     state.paused=false
   } else {
+    if (state.machine.fruit) return
     if (typeof action==='number') state.item=action
     state.paused=false
-    if (state.item) {
-      state.machine.fruit=null
-      state.showItem=true
-    } else if (!state.machine.fruit) {
-      physics.drop(state.machine,x,y)
-      state.showItem=false
-    }
+    physics.drop(state.machine,x,y,Math.random,state.item)
   }
 }
 
@@ -698,10 +671,9 @@ function mount(canvas, createImage, prefix, browser = false, cue = () => {}, pac
   function down(x,y) {
     if (!ready || drag) return
     const action=actionAt(l,x,y,browser)
-    if ((action==='cycle' && !state.item || action===0) && !state.machine.fruit) {
-      drag={x,y,slot:action===0}
-      state.item=0
-      state.showItem=false
+    if ((action==='cycle' || typeof action==='number') && !state.machine.fruit) {
+      drag={x,y,slot:typeof action==='number'}
+      if(drag.slot) state.item=action
       move(x,y)
     } else activate(action)
   }
@@ -709,7 +681,7 @@ function mount(canvas, createImage, prefix, browser = false, cue = () => {}, pac
     if (!drag) return
     const [px,py]=point(x,y)
     const tap=drag.slot && Math.hypot(x-drag.x,y-drag.y)<10
-    if (!state.machine.fruit) physics.drop(state.machine,470)
+    if (!state.machine.fruit) physics.drop(state.machine,470,265,Math.random,state.item)
     const f=state.machine.fruit
     f.x=tap?470:physics.clamp(px,312,629)
     f.y=tap?244:physics.clamp(py,120,600-f.r)

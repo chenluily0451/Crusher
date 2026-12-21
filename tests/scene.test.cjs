@@ -63,7 +63,7 @@ test('the point of release and rotor phase influence contact', () => {
   assert.notEqual(left.contact,crush(312,157,0.6).contact)
 })
 
-test('slow motion, reset and static inventory items', () => {
+test('all six slots support replay, slow motion and reset without dropping a second item', () => {
   const s=initialState()
   change(s,'cycle')
   change(s,'next')
@@ -75,7 +75,17 @@ test('slow motion, reset and static inventory items', () => {
   for (let i=1;i<6;i++) {
     change(s,i)
     assert.equal(s.item,i)
-    assert.equal(s.machine.fruit,null)
+    const body=s.machine.fruit
+    assert.equal(body.item,i)
+    change(s,0)
+    assert.equal(s.machine.fruit,body)
+    change(s,'next')
+    assert.equal(s.machine.speed,0.42)
+    change(s,'back')
+    assert.deepEqual(s.machine,machine())
+    change(s,'cycle')
+    assert.equal(s.machine.fruit.item,i)
+    change(s,'back')
   }
 })
 
