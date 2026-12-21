@@ -1,6 +1,7 @@
 const { mount } = require('./scene.js')
 const screen = wx.createCanvas()
-const preview = mount(screen, () => wx.createImage(), 'assets/')
+const sound = require('./sound.js')(() => wx.createWebAudioContext && wx.createWebAudioContext())
+const preview = mount(screen, () => wx.createImage(), 'assets/', false, sound.cue)
 
 function resize() {
   const info = wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync()
@@ -13,6 +14,14 @@ function resize() {
 resize()
 wx.onWindowResize(resize)
 wx.onTouchStart(({ touches }) => {
-  if (touches.length) preview.tap(touches[0].clientX, touches[0].clientY)
+  sound.unlock()
+  if (touches.length) preview.down(touches[0].clientX, touches[0].clientY)
 })
+wx.onTouchMove(({ touches }) => {
+  if (touches.length) preview.move(touches[0].clientX, touches[0].clientY)
+})
+wx.onTouchEnd(() => preview.up())
+wx.onTouchCancel(() => preview.up(true))
+wx.onHide(() => preview.visibility(false))
+wx.onShow(() => preview.visibility(true))
 preview.loaded.catch(error => wx.showModal({ title: '加载失败', content: error.message, showCancel: false }))

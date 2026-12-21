@@ -4,25 +4,29 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0d0e10">
-<title>万物粉碎机 · 场景预览</title>
+<title>万物粉碎机 · 西瓜粉碎实验</title>
 <style>
   * {box-sizing:border-box}
   body {margin:0; background:radial-gradient(ellipse at 50% 30%,#35383d,#101114 60%,#07080a);
         color:#f8e7be; font:16px system-ui; overflow:hidden; display:grid; place-items:center;
         height:100vh; height:100dvh; padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
-  canvas {display:block; width:100%; height:100%; min-height:0; min-width:0; touch-action:none;
+  canvas {display:block; width:100%; height:100%; min-height:0; min-width:0; cursor:pointer; touch-action:none;
           user-select:none; -webkit-user-select:none}
   output {position:absolute; pointer-events:none}
 </style>
 </head>
 <body>
-<canvas aria-label="万物粉碎机，点击刀齿切换静态画面，数字 1 至 6 选物品，左方向键清空，右方向键放入，空格隐藏或恢复界面"></canvas>
+<canvas aria-label="万物粉碎机，点击或拖动投放西瓜，数字 1 至 6 选物品，左方向键清空，右方向键慢放，空格暂停"></canvas>
 <output>正在载入粉碎机…</output>
+<script src="minigame/crush.js"></script>
+<script src="minigame/rollers.js"></script>
+<script src="minigame/sound.js"></script>
 <script src="minigame/scene.js"></script>
 <script>
   const screenCanvas = document.querySelector('canvas')
   const statusLine = document.querySelector('output')
-  const preview = mount(screenCanvas, () => new Image(), 'minigame/assets/', true)
+  const sound = crusherSound(() => new AudioContext())
+  const preview = mount(screenCanvas, () => new Image(), 'minigame/assets/', true, sound.cue)
   function updateSize() {
     preview.resize(screenCanvas.clientWidth, screenCanvas.clientHeight, devicePixelRatio)
   }
@@ -30,10 +34,26 @@
   new ResizeObserver(updateSize).observe(screenCanvas)
   preview.loaded.then(() => statusLine.remove()).catch(e => { statusLine.textContent = e.message })
   screenCanvas.addEventListener('pointerdown', e => {
-    if (e.isPrimary && e.button === 0) preview.tap(e.offsetX, e.offsetY)
+    if (!e.isPrimary || e.button !== 0) return
+    sound.unlock()
+    screenCanvas.setPointerCapture(e.pointerId)
+    preview.down(e.offsetX, e.offsetY)
+  })
+  screenCanvas.addEventListener('pointermove', e => {
+    if (e.isPrimary) preview.move(e.offsetX,e.offsetY)
+  })
+  screenCanvas.addEventListener('pointerup', e => {
+    if (e.isPrimary) preview.up()
+  })
+  screenCanvas.addEventListener('lostpointercapture', e => {
+    if (e.isPrimary) preview.up(true)
+  })
+  document.addEventListener('visibilitychange', () => {
+    preview.visibility(!document.hidden)
   })
   window.addEventListener('keydown', e => {
-    const action = ({ ArrowLeft: 'back', ArrowRight: 'next', ' ': 'clean', Enter: 'cycle' })[e.key]
+    sound.unlock()
+    const action = ({ ArrowLeft: 'back', ArrowRight: 'next', ' ': 'pause', h:'clean', Enter: 'cycle' })[e.key]
     if (action) preview.activate(action)
     if (/^[1-6]$/.test(e.key)) preview.activate(Number(e.key) - 1)
   })
