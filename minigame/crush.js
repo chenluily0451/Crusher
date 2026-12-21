@@ -7,8 +7,19 @@ const Crusher = (() => {
   const pitch = Math.PI / 2
   const hubs = [119, 218, 317, 416, 515, 614, 713, 812]
   const phase = (a, i) => a + i * 0.46
-  const tooth = (a, i) => Math.round(phase(a, i) / pitch) * pitch - phase(a, i)
-  const tipX = (i, a) => hubs[i] + (470 - hubs[i]) * 0.09 * Math.cos(tooth(a,i))
+  // The physics and the renderer use the same projected tooth tips.
+  const skew = x => (470 - x) * 0.00060 + (x < 470 ? 0.09 : -0.09)
+  const rearY = 749
+  const tipRadius = 138
+  function toothAt(i, angle) {
+    const a = phase(angle, i)
+    const pass = Math.round(a / pitch)
+    const theta = a - pass * pitch
+    return {
+      x: hubs[i] + skew(hubs[i]) * tipRadius * Math.cos(theta),
+      y: rearY + tipRadius * Math.sin(theta), pass, theta
+    }
+  }
 
   function machine() {
     return { angle: 0, load: 0, pieces: [], tray: [], shake: 0, fruit: null, speed: 1 }
@@ -20,64 +31,186 @@ const Crusher = (() => {
       x: clamp(x, 312, 629), y: clamp(y, 120, 600 - r), r,
       vx: (random() - 0.5) * 110, vy: 0, spin: random() * 0.64 - 0.32,
       roll: random() * 0.46 - 0.23, stage: 'fall', bounced: false,
-      t: 0, stress: 0, split: 0, random, cracks: []
+      random, bites: [], passes: [], teeth: 0, remaining: 1
     }
     m.tray = m.tray.slice(-18)
   }
 
-  function grip(f, a) {
-    // Score the actual tips under the lower arc. Their rotation changes
-    // which one catches first even for two drops at the same x.
-    let best = Infinity
-    for (let i = 0; i < hubs.length; i++) {
-      const dx = tipX(i, a) - f.x
-      const score = dx * dx / (2 * f.r) + 76 * (1 - Math.cos(tooth(a, i)))
-      if (score < best) {
-        best = score
-        f.blade = i
-        f.contact = tipX(i, a)
-      }
-    }
+  // In the fruit's frame of reference, keep two independent lower contours.
+  // Skin tears ahead of the soft interior. Removed material cannot grow back.
+  function grip(f) {
     f.stage = 'grip'
-    f.startX = f.x
+    f.columns = Array.from({length: 113}, (_, i) => {
+      const x = f.r * (i / 56 - 1)
+      const rim = Math.sqrt(Math.max(0, f.r*f.r - x*x))
+      return {x, rim, skin:rim, pulp:rim, grain:(f.random()-0.5)*10}
+    })
+    f.feed = 0
+    f.tug = 0
+    f.resistance = 0
     f.startY = f.y
-    f.t = 0
-    f.burstTime = 0.89 + f.random() * 0.39
-    f.cracks = []
-    const offset = (f.contact - f.x) / f.r
-    const lean = -offset * 0.7 + f.random() * 0.74 - 0.37
-    const bend = f.random() * 0.55 - 0.275
-    f.bias = f.random() * 0.8 - 0.4
-    for (let i = 0; i < 26; i++) {
-      const u = i / 25
-      const v = offset + lean * u * 2 + bend * Math.sin(Math.PI*u) + (f.random() - 0.5) * 0.18
-      f.cracks.push([v, 1.03 - 2.1 * u])
+    f.startX = f.x
+  }
+
+  function catchTooth(f, angle, i, tip) {
+    if (f.passes[i] === tip.pass || tip.theta < -0.39 || tip.theta > 0.36) return
+    const x = tip.x - f.x
+    if (Math.abs(x) >= f.r) return
+    const edge = f.columns[Math.round((x/f.r+1)*56)]
+    const bottom = f.y + edge.pulp
+    if (bottom < tip.y-8 || f.y-edge.rim > tip.y || edge.pulp<=-edge.rim) return
+    f.passes[i] = tip.pass
+    const y = Math.min(tip.y, bottom)
+    const rnd = f.random
+    const bite = {
+      blade:i, angle, theta:tip.theta, x, y:y-f.y, width:67+rnd()*28, depth:78+rnd()*60,
+      slope:(rnd()-0.5)*0.72, emitted:0, cuts:[],
+      tear:Array.from({length:11},()=>rnd()-0.5)
+    }
+    // Capture the intact material under this particular hook, including
+    // the edge of any older notch. A passing tooth cannot undo an earlier cut.
+    for (const col of f.columns) {
+      const dx = col.x - x
+      const u = dx / bite.width
+      if (Math.abs(u)>=1) continue
+      const shape = (1-u*u) ** 0.76
+      const fibre = bite.tear[Math.round(5+u*5)] * 27 + col.grain
+      const depth = (bite.depth - dx*bite.slope + fibre)*shape
+      const skin = Math.max(-col.rim, bite.y - depth + 47*(1-shape))
+      const pulp = Math.max(-col.rim, bite.y - depth*0.32 + 44*(1-shape))
+      const weight = clamp((1-Math.abs(u))*4)
+      bite.cuts.push({col, skin:col.skin, pulp:col.pulp,
+        peel:Math.max(0,col.skin-skin)*weight, scoop:Math.max(0,col.pulp-pulp)*weight})
+    }
+    f.teeth++
+    f.bites.push(bite)
+    f.contact = tip.x
+    f.blade = i
+    f.tug = clamp(x*0.055,-6,6)
+    f.resistance = 1
+  }
+
+  function eject(m, f, bite, x, y, layer, cue) {
+    const rnd = f.random
+    const rind = layer === 0
+    const dir = x < f.x ? -1 : 1
+    const wet = layer === 1
+    const count = rind ? 3 : wet ? 16 : 7
+    for (let i=0; i<count; i++) {
+      // The first torn strip rides the cutting face toward the throat.
+      const attached = i === 0
+      const type = attached ? (rind ? 2 : 3) :
+        rind ? 1 : i % 6 === 3 ? 3 : i === 5 ? 4 : 0
+      const size = attached ? (rind ? 52 : 37) + rnd()*23 :
+        type === 0 ? 3+rnd()*8 : type === 4 ? 12 : 9+rnd()*18
+      const side = rnd()<0.82 ? dir : -dir
+      const speed = type === 0 ? 1 : 0.44
+      m.pieces.push({
+        x:x+(rnd()-0.5)*19, y:y+(rnd()-0.5)*12, size, type,
+        vx:side*(110+rnd()*680)*speed, vy:-(170+rnd()*750)*speed,
+        spin:(rnd()-0.5)*13, angle:attached ? -0.3+side*0.65 : rnd()*6,
+        age:0, bounces:0, floor:802+rnd()*45,
+        out:attached || rnd()<0.48, life:0.25+rnd()*0.47,
+        track:attached ? {blade:bite.blade, start:m.angle, theta:bite.theta+m.angle-bite.angle,
+          x,y, strand:wet, offset:bite.x} : null
+      })
+    }
+    if (rind) {
+      m.shake=Math.max(m.shake,2.7)
+      cue('crack')
+    } else if (wet) {
+      m.shake=Math.max(m.shake,1.6)
+      cue('chew')
     }
   }
 
-  function emit(m, f, count, big) {
-    const rnd = f.random
-    for (let i = 0; i < count; i++) {
-      const side = rnd() < 0.5 ? -1 : 1
-      const type = i % 13 === 0 ? 1 : i % 11 === 3 ? 2 : i % 5 === 2 ? 3 : i % 7 === 4 ? 4 : 0
-      const size = type === 0 ? 3 + rnd() * 10 : type === 4 ? 9 + rnd() * 7 :
-        (type === 3 ? 16 + rnd() * 39 : 42 + rnd() * 56) * (big ? 1 : 0.65)
-      const speed = (big ? 1 : 0.6) * (type === 1 || type === 2 ? 0.65 : 1)
-      m.pieces.push({
-        x: f.contact + (rnd() - 0.5) * f.r * (big ? 0.55 : 1.3),
-        y: big ? f.y + rnd() * 68 : 720 + rnd() * 100,
-        vx: side * (120 + rnd() * 750) * speed + (f.x - f.contact) * 2,
-        vy: -(250 + rnd() * 1100) * speed, size, type,
-        spin: (rnd() - 0.5) * 17, angle: rnd() * 6, age: 0, bounces: 0,
-        floor: 764 + rnd() * 95, out: rnd() < 0.42, life: 0.47 + rnd() * 0.52
-      })
+  function tear(m, f, bite, cue) {
+    const travel = m.angle - bite.angle
+    const peel = smooth((travel-0.025)/0.29)
+    const scoop = smooth((travel-0.16)/0.32)
+    let skinLoss=0, pulpLoss=0, edgeY=Infinity
+    for (const cut of bite.cuts) {
+      const col = cut.col
+      const oldSkin = col.skin, oldPulp = col.pulp
+      col.pulp = Math.max(-col.rim, Math.min(oldPulp, cut.pulp-cut.scoop*scoop))
+      col.skin = Math.max(-col.rim, Math.min(oldSkin, cut.skin-cut.peel*peel, col.pulp))
+      skinLoss += oldSkin-col.skin
+      pulpLoss += oldPulp-col.pulp
+      if (Math.abs(col.x-bite.x)<18 && col.pulp > -col.rim) edgeY=Math.min(edgeY,col.pulp)
     }
+    if (!Number.isFinite(edgeY)) return
+    const x=f.x+bite.x
+    const y=f.y+edgeY
+    if (!bite.emitted && skinLoss>0.1 && travel>=0.105) {
+      bite.emitted=1
+      eject(m,f,bite,x,Math.min(y,f.y+bite.y),0,cue)
+    }
+    if (pulpLoss>0.1 && travel>=0.26 && bite.emitted<2) {
+      bite.emitted=2
+      eject(m,f,bite,x,y,1,cue)
+    }
+    if (pulpLoss>0.1 && travel>=0.39 && bite.emitted===2) {
+      bite.emitted=3
+      eject(m,f,bite,x,y,2,cue)
+    }
+  }
+
+  function feed(m, f, dt, rotation, cue) {
+    f.roll *= Math.exp(-dt*6)
+    f.resistance *= Math.exp(-dt*5)
+    f.tug *= Math.exp(-dt*4)
+    // Feed is coupled to shaft travel, with a short pull after each catch.
+    const pull = 0.5 + f.resistance*1.16
+    f.feed += rotation * (f.teeth ? 117*pull : 48)
+    f.y = f.startY + f.feed
+    f.x += dt * (f.tug*7 + (f.startX-f.x)*1.5)
+    for (let i=0; i<hubs.length; i++) catchTooth(f,m.angle,i,toothAt(i,m.angle))
+    for (const bite of f.bites) tear(m,f,bite,cue)
+    f.bites = f.bites.filter(b=>m.angle-b.angle<0.5)
+    let area = 0
+    for (const c of f.columns) area += Math.max(0,Math.min(c.pulp,844-f.y)+c.rim)
+    f.remaining=clamp(area * (f.r/56) / (Math.PI*f.r*f.r))
+    const load = (33 + 30*Math.sin(Math.PI*f.remaining) + 23*f.resistance) * smooth(f.remaining*8)
+    if (f.remaining<0.028) {
+      // Once the last narrow bridges give way, release the remaining cap
+      // as loose rind instead of leaving disconnected slivers suspended.
+      for (let i=4;i<f.columns.length;i+=9) {
+        const col=f.columns[i]
+        const h=Math.min(col.pulp,844-f.y)+col.rim
+        if (h<5) continue
+        m.pieces.push({type:1,x:f.x+col.x,y:f.y-col.rim+h/2,
+          size:clamp(h+12,19,53),vx:(f.random()-0.5)*95,vy:110,
+          angle:f.random()*6,spin:f.random()*7-3,age:0,bounces:0,floor:841,out:true})
+      }
+      m.fruit=null
+    }
+    return load
   }
 
   function debris(m, dt) {
     let n = 0
     for (const p of m.pieces) {
       p.age += dt
+      if (p.track) {
+        const guide=p.track
+        const arc=m.angle-guide.start
+        const a=guide.theta+arc
+        const u=smooth(arc/0.22)
+        const x=hubs[guide.blade]
+        const tx=x+skew(x)*tipRadius*Math.cos(a)
+        const ty=rearY+tipRadius*Math.sin(a)
+        p.x=guide.x+(tx-guide.x)*u
+        p.y=guide.y+(ty-guide.y)*u
+        p.angle+=dt*1.9
+        if (ty>=870 && u===1) {
+          p.track=null
+          p.vx*=0.12
+          p.vy=135
+          p.bounces=1
+        }
+        m.pieces[n++]=p
+        continue
+      }
       p.vy += gravity * dt
       p.x += p.vx * dt
       p.y += p.vy * dt
@@ -118,11 +251,11 @@ const Crusher = (() => {
 
   function step(m, dt, cue) {
     const f = m.fruit
-    m.angle += dt * (1.63 - m.load * 0.012)
+    const rotation = dt * (1.63 - m.load * 0.0094)
+    m.angle += rotation
     m.shake *= Math.exp(-12 * dt)
     let load = 0
     if (f) {
-      f.t += dt
       if (f.stage === 'fall') {
         f.vy += gravity * dt
         f.y += f.vy * dt
@@ -137,40 +270,10 @@ const Crusher = (() => {
             f.spin *= -1.6
             m.shake = 4
             cue('thump')
-          } else grip(f, m.angle)
+          } else grip(f)
         }
         if (f.bounced) load = 19
-      } else if (f.stage === 'grip') {
-        const u = f.t / f.burstTime
-        f.stress = smooth(u)
-        f.x = f.startX + (f.contact - f.startX) * f.stress * 0.48
-        f.y = f.startY + 118 * f.stress + 3 * Math.sin(34 * f.t)
-        f.roll *= Math.exp(-5 * dt)
-        load = 24 + f.stress * 72
-        if (u > 0.48 && !f.cracked) {
-          f.cracked = true
-          cue('crack')
-          m.shake = 2
-        }
-        if (u >= 1) {
-          f.stage = 'rip'
-          f.t = 0
-          f.release = 0
-          m.shake = 10
-          emit(m, f, 117, true)
-          cue('burst')
-        }
-      } else {
-        f.split = smooth(f.t / 0.92)
-        f.y = f.startY + 118 + 424 * (f.t / 1.31) ** 1.6
-        load = 84 - 51 * f.split + 7 * Math.sin(f.t * 23)
-        if (f.t >= f.release && f.t < 1.14) {
-          f.release += 0.11 + 0.09 * f.random()
-          emit(m, f, 15, false)
-          cue('chew')
-        }
-        if (f.t >= 1.32) m.fruit = null
-      }
+      } else load = feed(m, f, dt, rotation, cue)
     }
     m.load += (load - m.load) * (1 - Math.exp(-dt * 7))
     debris(m, dt)
@@ -181,6 +284,6 @@ const Crusher = (() => {
     const steps = Math.ceil(dt * m.speed * 120)
     for (let i = 0; i < steps; i++) step(m, dt * m.speed / steps, cue)
   }
-  return { machine, drop, advance, hubs, phase, clamp, smooth }
+  return { machine, drop, advance, hubs, phase, clamp, smooth, toothAt, skew, tipRadius, rearY }
 })()
 if (typeof module !== 'undefined') module.exports = Crusher

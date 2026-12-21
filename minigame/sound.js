@@ -10,8 +10,8 @@ function crusherSound(create) {
   function cue(name) {
     if (!ctx || !ctx.createBuffer) return
     const [length, bass, volume, grit] = {
-      thump:[0.23,146,0.48,0.12], crack:[0.14,280,0.26,0.82],
-      burst:[0.42,131,0.55,0.62], chew:[0.115,98,0.16,0.49]
+      thump:[0.23,146,0.48,0.12], crack:[0.105,230,0.23,0.82],
+      chew:[0.21,115,0.31,0.68]
     }[name]
     const hz=ctx.sampleRate
     const buf=ctx.createBuffer(1,Math.floor(hz*length),hz)
@@ -27,6 +27,7 @@ function crusherSound(create) {
     }
     const src=ctx.createBufferSource()
     src.buffer=buf
+    if (src.playbackRate) src.playbackRate.value=0.89+Math.random()*0.23
     src.connect(ctx.destination)
     src.start()
   }

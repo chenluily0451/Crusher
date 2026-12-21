@@ -2,7 +2,7 @@ const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { change, layout, initialState, actionAt } = require('../minigame/scene')
 
-const { machine, drop, advance } = require('../minigame/crush')
+const { machine, drop, advance, toothAt } = require('../minigame/crush')
 
 function seeded(value) {
   return () => (value = value * 16807 % 2147483647) / 2147483647
@@ -14,14 +14,14 @@ function crush(x, seed, initialAngle = 0) {
   const events = []
   drop(m, x, 230, seeded(seed))
   let impact
-  for (let i=0;i<330;i++) {
+  for (let i=0;i<420;i++) {
     advance(m,1/60, name => {
       events.push(name)
-      if(name==='burst') {
+      if(name==='crack' && !impact) {
         impact = {
           contact: m.fruit.contact,
           blade: m.fruit.blade,
-          cracks: m.fruit.cracks,
+          cracks: m.fruit.bites.map(b=>b.tear),
           velocity: m.pieces.map(p=>p.vx)
         }
       }
@@ -30,7 +30,9 @@ function crush(x, seed, initialAngle = 0) {
     assert.ok(m.pieces.length < 300)
     assert.ok(m.pieces.every(p=>Number.isFinite(p.x+p.y)))
   }
-  assert.deepEqual(events.slice(0,3), ['thump','crack','burst'])
+  assert.deepEqual(events.slice(0,2), ['thump','crack'])
+  assert.ok(events.filter(e=>e==='chew').length>=3)
+  assert.ok(events.filter(e=>e==='crack').length>=3)
   assert.equal(m.fruit,null)
   assert.equal(m.pieces.length,0)
   assert.ok(m.tray.length > 0 && m.tray.length<=36)
@@ -74,7 +76,7 @@ test('many consecutive drops do not accumulate debris indefinitely', () => {
   const rnd=seeded(518)
   for(let i=0;i<40;i++) {
     drop(m,150+rnd()*600,120+rnd()*300,rnd)
-    advance(m,5.5)
+    advance(m,7)
     assert.equal(m.fruit,null)
     assert.equal(m.pieces.length,0)
     assert.ok(m.tray.length<=36)
@@ -95,3 +97,64 @@ for (const size of [[375,667,0,0], [390,844,47,34], [430,932,59,34], [320,568,20
     assert.equal(at(800,58), null)
   })
 }
+
+test('rind recedes at the actual tip before flesh tears, leaving untouched areas intact', () => {
+  const m=machine()
+  drop(m,470,260,seeded(251))
+  const f=m.fruit
+  let firstPeel, firstPulp, prior
+  const hits=new Set()
+  const blades=new Set()
+  let attached=false
+  for (let tick=0; tick<840 && m.fruit; tick++) {
+    advance(m,1/120)
+    if (!f.columns) continue
+    for (const b of f.bites) {
+      if (hits.has(b)) continue
+      const tip=toothAt(b.blade,b.angle)
+      assert.ok(Math.abs(tip.x-(f.x+b.x))<0.01)
+      assert.ok(Math.abs(tip.y-(f.y+b.y))<=8)
+      hits.add(b)
+      blades.add(b.blade)
+    }
+    const skinLoss=f.columns.filter(c=>c.skin<c.rim)
+    if (skinLoss.length && !firstPeel) {
+      firstPeel=tick
+      assert.ok(skinLoss.length<f.columns.length/2)
+      assert.ok(skinLoss.every(c=>f.bites.some(b=>Math.abs(c.x-b.x)<b.width)))
+      assert.ok(f.columns.every(c=>c.pulp===c.rim))
+    }
+    if (!firstPulp && f.columns.some(c=>c.pulp<c.rim)) firstPulp=tick
+    if (prior) {
+      for(let i=0;i<f.columns.length;i++) {
+        const c=f.columns[i]
+        assert.ok(c.skin<=prior[i].skin && c.pulp<=prior[i].pulp)
+        assert.ok(c.skin<=c.pulp && c.skin>=-c.rim)
+        if(c.skin<prior[i].skin || c.pulp<prior[i].pulp) {
+          assert.ok(f.bites.some(b=>Math.abs(b.x-c.x)<b.width))
+        }
+      }
+    }
+    prior=f.columns.map(c=>({skin:c.skin,pulp:c.pulp}))
+    if (m.pieces.some(p=>p.track && p.track.strand)) attached=true
+  }
+  assert.ok(firstPulp>firstPeel+5)
+  assert.ok(blades.size>=3 && hits.size>=6)
+  assert.ok(attached)
+  assert.ok(f.remaining<0.028)
+  assert.equal(m.fruit,null)
+})
+
+test('a stopped shaft cannot cut deeper and slow motion preserves the same bite', () => {
+  const normal=machine(), slow=machine()
+  for (const m of [normal,slow]) drop(m,340,255,seeded(611))
+  slow.speed=0.42
+  advance(normal,2.1)
+  advance(slow,5)
+  assert.ok(normal.fruit.teeth>1)
+  assert.deepEqual(normal.fruit.columns,slow.fruit.columns)
+  const snapshot=JSON.stringify(normal.fruit)
+  normal.speed=0
+  advance(normal,2)
+  assert.equal(JSON.stringify(normal.fruit),snapshot)
+})

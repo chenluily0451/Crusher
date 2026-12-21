@@ -153,60 +153,98 @@ function chunk(c, img, n, x, y, size, angle) {
   c.restore()
 }
 
-function melon(c, images, f) {
-  const { x, y, r, stress, split, cracks } = f
-  c.save()
-  c.translate(x, y)
-  c.rotate(f.roll)
-  const radius = r * (1 + stress * 0.055)
-  const height = r * (1 - stress * 0.14)
-  const spread = radius * (0.03 * physics.smooth((stress - 0.57) / 0.4) + split * 0.47)
-  const skin = () => sprite(c, images.items, 0, -radius*0.03, -height*0.035, r*2.5)
-  if (stress < 0.01) skin()
-  else {
-    c.scale(radius/r,height/r)
-    const open = physics.smooth((stress-0.42)*2)
-    if (open > 0) chunk(c,images.pulp,0,0,0,r*2.04, f.spin)
-    for (const sign of [-1,1]) {
-      c.save()
-      c.translate((sign+f.bias)*spread,split*r*(0.36+sign*f.bias))
-      c.rotate((sign+f.bias)*split*0.48)
-      c.beginPath()
-      for (const [u,v] of cracks) c.lineTo(u*r,v*r)
-      c.lineTo(sign*r*1.4,-r*1.5)
-      c.lineTo(sign*r*1.4,r*1.5)
-      c.closePath()
-      c.clip()
-      skin()
-      if (open>0) {
-        c.beginPath()
-        for (let i=0;i<Math.floor(open*cracks.length);i++) {
-          const [u,v]=cracks[i]
-          if (u*u+v*v<0.93) c.lineTo(u*r,v*r)
-        }
-        c.lineWidth = 4+spread*0.27
-        c.strokeStyle='#efe4ac'
-        c.stroke()
-        c.lineWidth = 2+spread*0.14
-        c.strokeStyle=split > 0 ? '#ae3020' : '#441913'
-        c.stroke()
-        if (split < 0.15) {
-          c.lineWidth = 1.9
-          for (let i=5; i<open*19;i+=5) {
-            const [a,b]=cracks[i]
-            c.beginPath()
-            c.moveTo(a*r,b*r)
-            for(let j=1;j<=5;j++) {
-              const u=a+sign*j*0.084, v=b+cracks[i+j][0]*0.22-j*0.026
-              if(u*u+v*v < 0.86) c.lineTo(u*r,v*r)
-            }
-            c.stroke()
-          }
-        }
-      }
-      c.restore()
-    }
+// Contours use local coordinates so successive bites stay on the melon as it moves.
+function contour(c, columns, layer, inset = 0) {
+  c.beginPath()
+  c.moveTo(-300,-310)
+  for (const col of columns) {
+    const y=layer==='pith' ? col.skin+Math.min(inset+col.grain,(col.rim-col.skin)*0.5) : col[layer]
+    c.lineTo(col.x, Math.min(col.pulp,y))
   }
+  c.lineTo(300,-310)
+  c.closePath()
+}
+
+function scar(c, f, bite, angle) {
+  const progress=physics.smooth((angle-bite.angle)/0.19)
+  const start=bite.y
+  const length=bite.depth*progress*1.31
+  if(length<1) return
+  for(const side of [-1,1]) {
+    c.beginPath()
+    c.moveTo(bite.x,start)
+    for(let i=1;i<bite.tear.length;i++) {
+      const d=i*length/10
+      const u=bite.x+d*(bite.slope+side*0.41)+bite.tear[i]*13
+      const v=start-d
+      if(u*u+v*v>f.r*f.r*0.91) break
+      c.lineTo(u,v)
+    }
+    c.strokeStyle='rgba(240,218,145,.58)'
+    c.lineWidth=4
+    c.stroke()
+    c.strokeStyle='#352314'
+    c.lineWidth=2
+    c.stroke()
+  }
+}
+
+function melon(c, images, f, angle) {
+  const {x,y,r,columns}=f
+  c.save()
+  c.translate(x,y)
+  const skin=()=>{
+    c.save()
+    c.rotate(f.roll)
+    sprite(c, images.items, 0, -r*0.03, -r*0.035, r*2.5)
+    c.restore()
+  }
+  if (!columns || !f.teeth) {
+    skin()
+    c.restore()
+    return
+  }
+  // Clip the exposed flesh at the torn edge, then layer the pale pith and
+  // unbroken skin over it. Avoid drawing a full red disk outside the skin.
+  c.save()
+  contour(c,columns,'pulp')
+  c.clip()
+  c.beginPath()
+  c.arc(0,0,r*0.972,0,Math.PI*2)
+  c.clip()
+  chunk(c,images.pulp,0,0,0,r*2.24,f.spin)
+  contour(c,columns,'pulp')
+  c.lineWidth=13
+  c.strokeStyle='rgba(80,6,3,.4)'
+  c.stroke()
+  contour(c,columns,'pith',12)
+  c.shadowColor='rgba(57,5,1,.82)'
+  c.shadowBlur=7
+  c.shadowOffsetY=4
+  c.fillStyle='#ebd6a3'
+  c.fill()
+  c.shadowBlur=0
+  c.shadowOffsetY=0
+  c.lineWidth=4
+  c.strokeStyle='rgba(242,155,115,.85)'
+  c.stroke()
+  c.restore()
+
+  // The outside silhouette is provided by the skin sprite until it is cut.
+  c.beginPath()
+  c.moveTo(-300,-310)
+  c.lineTo(-300,310)
+  for (const col of columns) {
+    const intact=col.skin>=col.rim
+    const stripped = col.skin <= -col.rim+0.1
+    c.lineTo(col.x,intact ? col.rim+10 : stripped ? -r*1.3 : col.skin)
+  }
+  c.lineTo(300,310)
+  c.lineTo(300,-310)
+  c.closePath()
+  c.clip()
+  skin()
+  for(const bite of f.bites) scar(c,f,bite,angle)
   c.restore()
 }
 
@@ -229,32 +267,27 @@ function particle(c,img,p) {
   c.restore()
 }
 
-// Narrow streams of juice break into drops as their parabolic arcs spread.
-function juice(c,f) {
-  const t=f.t
-  if (t>0.55) return
+// Pulp clings to the torn edge briefly before the cutter pulls it free.
+function fibres(c, f, p) {
+  const col=f.columns[Math.round((p.track.offset/f.r+1)*56)]
+  const x=f.x+col.x, y=f.y+col.pulp-9
+  const distance=p.y-y
+  if (distance<0 || distance>83 || col.pulp<=-col.rim || p.age>0.44) return
+  const tension=Math.max(distance/83,p.age/0.44)
   c.save()
-  c.globalAlpha=0.83*(1-physics.smooth((t-0.2)/0.35))
   c.lineCap='round'
-  for (let k=0;k<6;k++) {
-    const dir=k%2?-1:1
-    const vx=dir*(850+f.cracks[k][0]*320+k*65)
-    const vy=-1150+132*k
-    for (let i=0;i<17;i++) {
-      const age=t-i*0.011
-      if (age<0) break
-      const x=f.contact+vx*age, y=641+vy*age+1050*age*age
-      const r=3+5*(1-age)+3*Math.sin(k+age*58)
-      c.beginPath()
-      c.moveTo(x,y)
-      c.lineTo(x-vx*0.013,y-(vy+2100*age)*0.013)
-      c.strokeStyle='#f25a50'
-      c.lineWidth=r
-      c.stroke()
-      c.lineWidth=1.6
-      c.strokeStyle='#ffd0bc'
-      c.stroke()
-    }
+  for (let i=-1;i<=1;i++) {
+    const start=x+i*14
+    const end=p.x+i*6
+    c.beginPath()
+    c.moveTo(start,y)
+    c.quadraticCurveTo(start-i*3,y+distance*0.64,end,p.y)
+    c.lineWidth=1+(1-tension)*(i===0?20:9)
+    c.strokeStyle=i===0?'#b71d18':'#eb4638'
+    c.stroke()
+    c.lineWidth=1.4
+    c.strokeStyle='rgba(255,191,151,.66)'
+    c.stroke()
   }
   c.restore()
 }
@@ -266,6 +299,7 @@ function cutterScene(c, images, state) {
   rollers.draw(c,images.machine,m,false,physics)
   if (f) {
     c.save()
+    c.globalAlpha=physics.smooth(f.remaining*5)*physics.smooth((f.y+f.r-460)/235)
     c.translate(f.x,745)
     c.scale(1,0.39)
     const shade=c.createRadialGradient(0,0,10,0,0,f.r*1.42)
@@ -281,24 +315,21 @@ function cutterScene(c, images, state) {
     for(let i=48;i>=0;i--) c.lineTo(i*20,844+11*Math.sin(i*17+t*15))
     c.closePath()
     c.clip()
-    melon(c,images,f)
+    melon(c,images,f,t)
     c.restore()
-    if (f.stage==='rip') juice(c,f)
+    for (const bite of f.bites) rollers.lip(c,images.machine,m,physics,bite)
+    for (const p of m.pieces) {
+      if (p.track && p.track.strand && f.columns && p.age<0.44) fibres(c,f,p)
+    }
   }
   if (state.item && state.showItem) waitingItem(c,images.items,state.item)
-  for (const p of m.pieces) if (p.bounces && p.y>790) particle(c,images.pulp,p)
+  for (const p of m.pieces) if ((p.bounces || p.track) && p.y>790) particle(c,images.pulp,p)
   rollers.draw(c,images.machine,m,true,physics)
   for (const p of m.pieces) {
-    if (p.floor<1500 && !(p.bounces && p.y>790)) particle(c,images.pulp,p)
+    if (p.floor<1500 && !((p.bounces || p.track) && p.y>790)) particle(c,images.pulp,p)
   }
   for (const p of m.tray) particle(c,images.pulp,p)
   for (const p of m.pieces) if (p.floor>=1500 && p.y>1117) particle(c,images.pulp,p)
-  if (f && f.stage==='rip') {
-    for (let i=0;i<14;i++) {
-      const y = 754 + ((t*190+i*31)%122)
-      chunk(c,images.pulp,3,f.contact+Math.sin(i*8.37)*166,y,(20+i*2)*Math.min(1,(1.32-f.t)*5),t*4+i)
-    }
-  }
 }
 
 function render(canvas, images, state, l, dpr, browser) {

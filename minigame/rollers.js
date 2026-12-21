@@ -1,18 +1,19 @@
 // Project a four-lobed steel cutter around the x axis. The rim is built
 // from front-facing facets, with a short bevel ahead of every hooked lip.
 const Rollers = (() => {
-  const profile = [[0,138],[0.07,139],[0.18,135],[0.35,128],[0.55,121],
+  const profile = [[0,null],[0.07,139],[0.18,135],[0.35,128],[0.55,121],
     [0.76,116],[0.98,111],[1.2,106],[1.42,101],[1.62,100],[1.55,135]]
   function grad(c, y, h, colors) {
     const g = c.createLinearGradient(0,y,0,y+h)
     colors.forEach((s,i) => g.addColorStop(i/(colors.length-1),s))
     return g
   }
-  function wheel(c, image, x, a, sign) {
+  function wheel(c, image, x, a, sign, engine) {
     const points = []
-    const skew = (470 - x) * 0.00060 + (x<470?0.09:-0.09)
+    const skew = engine.skew(x)
     for (let i = 0; i < 4; i++) {
-      for (const [t, r] of profile) {
+      for (const [t, radius] of profile) {
+        const r = radius ?? engine.tipRadius
         const angle = a - i * Math.PI / 2 - t
         const z = r * Math.cos(angle)
         points.push({x: x + skew * z, y: sign * r * Math.sin(angle), z})
@@ -101,7 +102,7 @@ const Rollers = (() => {
       c.fillRect(20,644,901,471)
       c.drawImage(img, 0,599,941,25,0,624,941,21)
     }
-    c.translate(0,front?963:749)
+    c.translate(0,front?963:engine.rearY)
     c.fillStyle = grad(c,-72,144,['#120e0e','#41342d','#aa9c94','#514440','#231915','#110e0c','#0a0908'])
     c.fillRect(20,-72,901,144)
     for(let i=0;i<9;i++) {
@@ -113,10 +114,38 @@ const Rollers = (() => {
     const order=[3,4,2,5,1,6,0,7]
     for (const i of order) {
       const x=engine.hubs[i]+(front ? (i-3.5)*11 : 0)
-      wheel(c,img,x,engine.phase(m.angle,i)+(front?0.86:0),front?-1:1)
+      wheel(c,img,x,engine.phase(m.angle,i)+(front?0.86:0),front?-1:1,engine)
     }
     c.restore()
   }
-  return {draw}
+  // Only the biting lip crosses the near surface of the melon. Render the
+  // same wheel through this narrow opening so its highlight stays aligned.
+  function lip(c, img, m, engine, bite) {
+    const progress = m.angle - bite.angle
+    const depth = 43 * engine.smooth(progress / 0.12) * engine.smooth((0.5-progress)/0.12)
+    if (depth < 0.5) return
+    const i = bite.blade
+    const a = bite.theta + progress
+    const x = engine.hubs[i]
+    const tx = x + engine.skew(x)*engine.tipRadius*Math.cos(a)
+    const ty = engine.rearY + engine.tipRadius*Math.sin(a)
+    c.save()
+    c.beginPath()
+    // The lip must remain connected to its shank below the opening.
+    const width = 29 * engine.smooth(progress / 0.1) * engine.smooth((0.5-progress)/0.12)
+    c.moveTo(tx-width,ty-depth+5)
+    c.lineTo(tx-width*0.8,ty-depth)
+    c.lineTo(tx+width,ty-depth+2)
+    c.lineTo(tx+width,ty)
+    c.lineTo(x+width,engine.rearY+108)
+    c.lineTo(x-width,engine.rearY+108)
+    c.lineTo(tx-width,ty)
+    c.closePath()
+    c.clip()
+    c.translate(0,engine.rearY)
+    wheel(c,img,x,engine.phase(m.angle,i),1,engine)
+    c.restore()
+  }
+  return {draw,lip}
 })()
 if (typeof module !== 'undefined') module.exports = Rollers
