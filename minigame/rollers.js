@@ -83,8 +83,82 @@ const Rollers = (() => {
       if (lip) c.fillRect(0,0,60,3)
       c.restore()
     }
+    return points
   }
-  function draw(c, img, m, front, engine) {
+  // Wet material is bound to a rim facet. Interpolate the very same mesh
+  // vertices as the steel, so marks foreshorten and disappear behind the axle.
+  function coating(c, pulp, m, front, i, phase, vertices) {
+    const sign = front ? -1 : 1
+    const pitch = Math.PI/2
+    for (const mark of m.coating) {
+      if(mark.blade!==i || mark.front!==front) continue
+      const a = m.angle+mark.local
+      const facing=Math.cos(a)
+      if (facing<=0) continue
+      const turn = ((phase-mark.local) % (Math.PI*2) + Math.PI*2) % (Math.PI*2)
+      const index = Math.floor(turn/pitch)*profile.length
+      const t=turn%pitch
+      let j=0
+      while (j<profile.length-3 && profile[j+1][0]<t) j++
+      const p=vertices[index+j], q=vertices[index+j+1]
+      const u=(t-profile[j][0])/(profile[j+1][0]-profile[j][0])
+      const x=p.x+(q.x-p.x)*u, y=p.y+(q.y-p.y)*u
+      const travel=m.angle-mark.born
+      const body=0.44+0.56*Math.exp(-travel*0.14)
+      const r=mark.radius*body
+      c.save()
+      c.translate(x,y)
+      const slope=(q.x-p.x)/(q.y-p.y||1)
+      c.transform(1,0,Math.max(-0.5,Math.min(0.5,slope))*sign*facing,sign*facing,0,0)
+      c.globalAlpha=Math.min(1,facing*4)*Math.min(1,travel*8)*mark.wet
+      c.beginPath()
+      c.rect(-29,-65,58,130)
+      c.clip()
+      c.translate(mark.across,0)
+      c.scale(1,mark.stretch)
+      // Translucent film dragged in the direction of travel, with ragged margins.
+      c.beginPath()
+      c.moveTo(-r*0.93,0)
+      c.quadraticCurveTo(-r*1.3,-r*1.4,-r*0.25,-r*2.6)
+      c.lineTo(r*0.24,-r*1.48)
+      c.quadraticCurveTo(r*1.22,-r*1.7,r,0)
+      c.quadraticCurveTo(r*0.22,r*1.7,-r*0.93,0)
+      c.fillStyle=mark.liquid?'rgba(175,32,27,.56)':'rgba(127,10,12,.78)'
+      c.fill()
+      c.beginPath()
+      c.moveTo(r*0.54,0)
+      c.quadraticCurveTo(r*0.62,-r,r*mark.tilt,-r*3.7)
+      c.lineWidth=Math.max(1,r*0.25)
+      c.strokeStyle='rgba(157,24,21,.47)'
+      c.stroke()
+      c.beginPath()
+      c.moveTo(-r*0.87,0)
+      c.quadraticCurveTo(-r,-r*1.25,-r*0.37,-r*2.18)
+      c.strokeStyle='rgba(255,182,143,.58)'
+      c.lineWidth=1.6
+      c.stroke()
+      if (!mark.liquid) {
+        const cell=pulp.width/2
+        c.save()
+        c.rotate(mark.tilt)
+        c.drawImage(pulp,cell,cell,cell,cell,-r,-r*1.75,r*2,r*2.65)
+        c.drawImage(pulp,cell,cell,cell,cell,r*0.06,-r*2.1,r*0.84,r*1.3)
+        c.restore()
+      }
+      for(const speck of mark.flecks){
+        const s=speck.size*body
+        c.beginPath()
+        c.arc(speck.x,speck.y,s,0,Math.PI*2)
+        c.fillStyle='rgba(189,37,28,.85)'
+        c.fill()
+        c.fillStyle='#ffc4a9'
+        c.fillRect(speck.x-s*0.5,speck.y-sign*s*0.53,s*0.66,1.5)
+      }
+      c.restore()
+    }
+  }
+
+  function draw(c, img, m, front, engine, pulp) {
     c.save()
     c.beginPath()
     c.moveTo(89,602)
@@ -114,7 +188,9 @@ const Rollers = (() => {
     const order=[3,4,2,5,1,6,0,7]
     for (const i of order) {
       const x=engine.hubs[i]+(front ? (i-3.5)*11 : 0)
-      wheel(c,img,x,engine.phase(m.angle,i)+(front?0.86:0),front?-1:1,engine)
+      const phase=engine.phase(0,i)+(front?0.86:0)
+      const mesh=wheel(c,img,x,m.angle+phase,front?-1:1,engine)
+      coating(c,pulp,m,front,i,phase,mesh)
     }
     c.restore()
   }

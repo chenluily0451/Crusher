@@ -189,14 +189,129 @@ function scar(c, f, bite, angle) {
   }
 }
 
+// Orthographic sphere. The surface map is indexed by axial position and
+// longitude around the horizontal roller axis. Light stays in camera space.
+function makeRind() {
+  const n=320, turns=1024
+  let canvas, ctx, frame
+  try {
+    canvas=typeof wx!=='undefined' && wx.createOffscreenCanvas ?
+      wx.createOffscreenCanvas({type:'2d',width:n,height:n}) :
+      typeof document!=='undefined' ? document.createElement('canvas') : null
+    if (!canvas) return null
+    canvas.width=canvas.height=n
+    ctx=canvas.getContext('2d')
+    if (!ctx || !ctx.createImageData || !ctx.putImageData) return null
+    frame=ctx.createImageData(n,n)
+  } catch {
+    // Some mini-game runtimes expose an offscreen canvas without 2D support.
+    return null
+  }
+  const noise=new Float32Array(256*256)
+  let seed=127
+  const random=()=> (seed=seed*16807%2147483647)/2147483647
+  for(let i=0;i<noise.length;i++) noise[i]=random()-0.5
+  function field(x,y) {
+    const a=Math.floor(x), b=Math.floor(y)
+    const f=x-a, g=y-b, i=(a&255)*256, j=((a+1)&255)*256
+    const u=b&255, v=(b+1)&255
+    return (1-f)*((1-g)*noise[i+u]+g*noise[i+v])+f*((1-g)*noise[j+u]+g*noise[j+v])
+  }
+  const skin=new Uint8ClampedArray(n*turns*3)
+  const angle=new Int32Array(n*n), diffuse=new Float32Array(n*n), shine=new Float32Array(n*n)
+  for(let i=0;i<n;i++) {
+    const x=(2*i+1)/n-1, radius=Math.sqrt(1-x*x)
+    for(let k=0;k<turns;k++) {
+      const phi=k*2*Math.PI/turns
+      const z=radius*Math.cos(phi)
+      const grain=field(i*0.49,k*0.25)+0.65*field(i,k*0.5)
+      const moss=field(i*0.13,k/16)+0.58*field(i/4,k/8)+grain*0.47
+      const wave=field(i/23,k/64)+0.53*field(i/9,k/16)
+      const bands=Math.cos(11*Math.atan2(x,z)+wave*1.6+grain*0.46+0.29)
+      const stripe=physics.smooth((bands+0.24+moss*0.68)*2.9)
+      const luma=moss*54+grain*27+wave*20
+      const index=(i*turns+k)*3
+      skin[index]=27+stripe*127+luma*(0.37+stripe*0.9)
+      skin[index+1]=60+stripe*128+luma*(0.6+stripe*0.55)
+      skin[index+2]=24+stripe*29+luma*0.45
+    }
+    for(let j=0;j<n;j++) {
+      const y=(2*j+1)/n-1, idx=j*n+i
+      if(Math.abs(y)>radius) {angle[idx]=-1;continue}
+      const z=Math.sqrt(radius*radius-y*y)
+      angle[idx]=Math.round(Math.atan2(y,z)*turns/(2*Math.PI))
+      const key=Math.max(0,0.78*z-0.56*y-0.21*x)
+      diffuse[idx]=0.27+key*0.81
+      const highlight=Math.max(0,-0.21*x-0.48*y+0.85*z)
+      shine[idx]=Math.pow(highlight,82)*0.69+Math.pow(highlight,11)*0.24+
+        Math.pow(1-z,3)*0.4+Math.pow(Math.max(0,0.8*x-0.37*y+0.47*z),28)*0.47
+      frame.data[4*idx+3]=255
+    }
+  }
+  const dew=Array.from({length:170},()=>({u:random()*1.94-0.97, phi:random()*6.28,r:0.004+random()**3*0.024}))
+  let last
+  return function drawSkin(c,f) {
+    const shift=Math.round(f.roll*turns/(2*Math.PI))
+    if(last!==shift) {
+      last=shift
+      const data=frame.data
+      for(let i=0;i<angle.length;i++) {
+        if(!data[4*i+3]) continue
+        const j=((i%n)*turns+((angle[i]-shift)&(turns-1)))*3
+        const glint=shine[i]*(0.7+skin[j+1]/510)
+        const light=diffuse[i]*(1-glint)
+        data[4*i]=skin[j]*light+glint*244
+        data[4*i+1]=skin[j+1]*light+glint*250
+        data[4*i+2]=skin[j+2]*light+glint*255
+      }
+      ctx.putImageData(frame,0,0)
+    }
+    const r=f.r
+    c.rotate(f.tilt)
+    c.drawImage(canvas,-r,-r,r*2,r*2)
+    c.save()
+    c.scale(r,r)
+    for(const d of dew) {
+      const radius=Math.sqrt(1-d.u*d.u)
+      const depth=Math.cos(d.phi+f.roll)*radius
+      if(depth<0.16) continue
+      const y=Math.sin(d.phi+f.roll)*radius
+      c.beginPath()
+      c.arc(d.u,y,d.r,0,Math.PI*2)
+      c.fillStyle='rgba(15,30,5,.37)'
+      c.fill()
+      c.beginPath()
+      c.arc(d.u-d.r*0.26,y-d.r*0.45,d.r*0.34,0,Math.PI*2)
+      c.fillStyle='rgba(255,255,236,.87)'
+      c.fill()
+    }
+    // The stem moves across the visible hemisphere before going underneath.
+    if(Math.sin(f.roll)>0) {
+      const y=-Math.cos(f.roll)
+      for (const [w,color] of [[0.043,'#513913'],[0.022,'#b5964e']]) {
+        c.beginPath()
+        c.moveTo(0,y)
+        c.quadraticCurveTo(0.018,y*1.105,0.075,y*1.104+0.019)
+        c.lineWidth=w
+        c.strokeStyle=color
+        c.stroke()
+      }
+    }
+    c.restore()
+  }
+}
+
 function melon(c, images, f, angle) {
   const {x,y,r,columns}=f
   c.save()
   c.translate(x,y)
   const skin=()=>{
     c.save()
-    c.rotate(f.roll)
-    sprite(c, images.items, 0, -r*0.03, -r*0.035, r*2.5)
+    if (images.rind) images.rind(c,f)
+    else {
+      c.rotate(f.roll+f.tilt)
+      sprite(c, images.items, 0, -r*0.03, -r*0.035, r*2.5)
+    }
     c.restore()
   }
   if (!columns || !f.teeth) {
@@ -249,21 +364,65 @@ function melon(c, images, f, angle) {
 }
 
 function particle(c,img,p) {
-  if (p.type>0 && p.type<4) return chunk(c,img,p.type,p.x,p.y,p.size,p.angle)
+  if (p.type>0 && p.type<4) {
+    if (!p.track) return chunk(c,img,p.type,p.x,p.y,p.size,p.angle)
+    c.save()
+    c.translate(p.x,p.y)
+    c.scale(1+0.15*(1-p.compression),p.compression)
+    c.globalAlpha=0.54+0.46*p.compression
+    chunk(c,img,p.type,0,0,p.size,p.angle)
+    c.restore()
+    return
+  }
   const r = p.size*0.48
   c.save()
+  if (p.previous && p.age<0.32) {
+    const q=p.previous
+    const distance=Math.hypot(q.x-p.x,q.y-p.y)
+    const thickness=physics.smooth(1-distance/37)*physics.smooth(1-p.age/0.32)
+    if (thickness>0.04) {
+      c.lineCap='round'
+      c.beginPath()
+      c.moveTo(p.x,p.y)
+      c.quadraticCurveTo((p.x+q.x)/2,(p.y+q.y)/2+2,q.x,q.y)
+      c.lineWidth=thickness*(p.size+q.size)*0.62
+      c.strokeStyle='rgba(223,61,48,.71)'
+      c.stroke()
+      c.lineWidth=thickness*2
+      c.strokeStyle='rgba(255,208,177,.79)'
+      c.stroke()
+    }
+  }
   c.translate(p.x,p.y)
   c.rotate(p.type ? p.angle : Math.atan2(p.vy,p.vx))
-  c.scale(p.type?1.4:1+Math.hypot(p.vx,p.vy)/640,0.8)
+  if (!p.type) {
+    c.globalAlpha=physics.smooth((p.life-p.age)*8)
+    if (p.jet) {
+      const tail=Math.min(0.035,p.age)*physics.smooth(1-p.age/0.36)
+      const length=Math.hypot(p.vx,p.vy)*tail
+      c.beginPath()
+      c.moveTo(0,-r*0.84)
+      c.quadraticCurveTo(-length*0.46,-r*0.43,-length,0)
+      c.quadraticCurveTo(-length*0.31,r*0.38,0,r*0.84)
+      c.fillStyle='rgba(237,71,66,.61)'
+      c.fill()
+      c.strokeStyle='rgba(255,217,181,.72)'
+      c.lineWidth=0.85
+      c.stroke()
+    }
+  }
+  c.scale(p.type?1.4:1+Math.hypot(p.vx,p.vy)/1250,0.95)
   c.beginPath()
   c.arc(0,0,r,0,Math.PI*2)
-  c.fillStyle = p.type ? '#231410' : 'rgba(218,40,39,.84)'
+  c.fillStyle = p.type ? '#231410' : 'rgba(209,42,39,.69)'
   c.fill()
   c.strokeStyle = p.type ? '#4a241f' : '#ffa590'
   c.lineWidth=0.8
   c.stroke()
   c.fillStyle='rgba(255,244,219,.86)'
-  c.fillRect(-r*0.56,-r*0.64,r*0.55,r*0.31)
+  c.beginPath()
+  c.arc(-r*0.28,-r*0.47,r*0.28,0,Math.PI*2)
+  c.fill()
   c.restore()
 }
 
@@ -296,7 +455,7 @@ function cutterScene(c, images, state) {
   const m = state.machine
   const f = m.fruit
   const t = m.angle
-  rollers.draw(c,images.machine,m,false,physics)
+  rollers.draw(c,images.machine,m,false,physics,images.pulp)
   if (f) {
     c.save()
     c.globalAlpha=physics.smooth(f.remaining*5)*physics.smooth((f.y+f.r-460)/235)
@@ -319,12 +478,12 @@ function cutterScene(c, images, state) {
     c.restore()
     for (const bite of f.bites) rollers.lip(c,images.machine,m,physics,bite)
     for (const p of m.pieces) {
-      if (p.track && p.track.strand && f.columns && p.age<0.44) fibres(c,f,p)
+      if (p.track && p.track.strand && p.track.fruit===f && f.columns && p.age<0.44) fibres(c,f,p)
     }
   }
   if (state.item && state.showItem) waitingItem(c,images.items,state.item)
   for (const p of m.pieces) if ((p.bounces || p.track) && p.y>790) particle(c,images.pulp,p)
-  rollers.draw(c,images.machine,m,true,physics)
+  rollers.draw(c,images.machine,m,true,physics,images.pulp)
   for (const p of m.pieces) {
     if (p.floor<1500 && !((p.bounces || p.track) && p.y>790)) particle(c,images.pulp,p)
   }
@@ -447,7 +606,7 @@ function actionAt(l, x, y, browser) {
 
 function mount(canvas, createImage, prefix, browser = false, cue = () => {}) {
   const state=initialState()
-  const images={}
+  const images={rind:makeRind()}
   let l,dpr,ready=false,previous,drag,hidden=false
   function draw() {
     if (l && ready) render(canvas, images, state, l, dpr, browser)

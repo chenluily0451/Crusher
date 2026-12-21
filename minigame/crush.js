@@ -22,7 +22,7 @@ const Crusher = (() => {
   }
 
   function machine() {
-    return { angle: 0, load: 0, pieces: [], tray: [], shake: 0, fruit: null, speed: 1 }
+    return { angle: 0, load: 0, pieces: [], tray: [], coating: [], shake: 0, fruit: null, speed: 1 }
   }
 
   function drop(m, x, y = 265, random = Math.random) {
@@ -30,7 +30,7 @@ const Crusher = (() => {
     m.fruit = {
       x: clamp(x, 312, 629), y: clamp(y, 120, 600 - r), r,
       vx: (random() - 0.5) * 110, vy: 0, spin: random() * 0.64 - 0.32,
-      roll: random() * 0.46 - 0.23, stage: 'fall', bounced: false,
+      tilt: random() * 0.46 - 0.23, roll: 0.23, tumble: 0, omega: 0, stage: 'fall', bounced: false,
       random, bites: [], passes: [], teeth: 0, remaining: 1
     }
     m.tray = m.tray.slice(-18)
@@ -90,12 +90,50 @@ const Crusher = (() => {
     f.resistance = 1
   }
 
+  // The blade index and local rim angle survive crossings of the throat.
+  // A coating wears each turn; a few fibres remain in the grooves until reset.
+  function stain(m, f, blade, front, theta, amount, liquid=false) {
+    const rnd=f.random
+    const cluster = {
+      blade, front, local:theta-m.angle, born:m.angle,
+      across:(rnd()-0.5)*25, radius:amount, tilt:rnd()*1.7-0.85,
+      wet:0.65+rnd()*0.35, liquid, flecks:[], stretch:0.5+rnd()*0.87
+    }
+    for (let i=0;i<5;i++) {
+      cluster.flecks.push({x:rnd()*44-22,y:rnd()*88-48,size:2+rnd()*6})
+    }
+    m.coating.push(cluster)
+    if (m.coating.length>56) m.coating.shift()
+  }
+
+  function spray(m,f,x,y,dir) {
+    const rnd=f.random
+    const speed=450+rnd()*390
+    const upward=460+rnd()*390
+    let previous=null
+    // Droplets from one jet initially share direction; the tail is slower.
+    for (let i=0;i<15;i++) {
+      const flow=1-i*0.044+(rnd()-0.5)*0.07
+      const drop={x,y,type:0,age:0,life:0.45+rnd()*0.46,
+        vx:dir*(speed*flow+64*(rnd()-0.5)),vy:-upward*flow+87*(rnd()-0.5),
+        size:2.5+rnd()**2*11+4*(1-flow),spin:0,angle:0, jet:true, floor:860,previous,
+        // Most spray is lost to the housing. Larger drops land on the front drum.
+        splash:i%5===2 ? {fruit:f, y:883+i*11+rnd()*28} : null}
+      m.pieces.push(drop)
+      previous=drop
+    }
+  }
+
   function eject(m, f, bite, x, y, layer, cue) {
     const rnd = f.random
     const rind = layer === 0
     const dir = x < f.x ? -1 : 1
     const wet = layer === 1
-    const count = rind ? 3 : wet ? 16 : 7
+    if (wet) {
+      stain(m, f, bite.blade, false, bite.theta+m.angle-bite.angle-0.08, 16+rnd()*15)
+      spray(m,f,x,y,dir)
+    }
+    const count = rind ? 3 : wet ? 11 : 6
     for (let i=0; i<count; i++) {
       // The first torn strip rides the cutting face toward the throat.
       const attached = i === 0
@@ -112,7 +150,7 @@ const Crusher = (() => {
         age:0, bounces:0, floor:802+rnd()*45,
         out:attached || rnd()<0.48, life:0.25+rnd()*0.47,
         track:attached ? {blade:bite.blade, start:m.angle, theta:bite.theta+m.angle-bite.angle,
-          x,y, strand:wet, offset:bite.x} : null
+          x,y, strand:wet, offset:bite.x, fruit:f, turn:pitch*rnd()} : null
       })
     }
     if (rind) {
@@ -156,7 +194,9 @@ const Crusher = (() => {
   }
 
   function feed(m, f, dt, rotation, cue) {
-    f.roll *= Math.exp(-dt*6)
+    // After the first puncture, the rind is pinned to the cutting face.
+    f.omega *= Math.exp(-dt*(f.teeth ? 11 : 3.2))
+    f.roll += f.omega*dt
     f.resistance *= Math.exp(-dt*5)
     f.tug *= Math.exp(-dt*4)
     // Feed is coupled to shaft travel, with a short pull after each catch.
@@ -201,9 +241,16 @@ const Crusher = (() => {
         const ty=rearY+tipRadius*Math.sin(a)
         p.x=guide.x+(tx-guide.x)*u
         p.y=guide.y+(ty-guide.y)*u
-        p.angle+=dt*1.9
+        p.angle=guide.turn+arc*1.8
+        p.compression=1-0.72*smooth((a-0.55)/0.54)
+        if (guide.strand && !guide.transferred && a>0.91) {
+          guide.transferred=true
+          // Press some of the pulp into the opposing rotor at the pinch.
+          stain(m,guide.fruit,guide.blade,true,1.08,16+guide.fruit.random()*11)
+        }
         if (ty>=870 && u===1) {
           p.track=null
+          p.compression=1
           p.vx*=0.12
           p.vy=135
           p.bounces=1
@@ -226,7 +273,17 @@ const Crusher = (() => {
         p.vx *= 0.47
         p.bounces++
       }
-      if (!p.type && (p.age > p.life || p.y > 1120)) continue
+      if (!p.type) {
+        if (p.splash && p.y>=p.splash.y && p.vy>0) {
+          const theta=Math.asin((963-p.splash.y)/121)
+          const blade=Math.round((p.x-skew(p.x)*121*Math.cos(theta)-80.5)/110)
+          if (blade>=0 && blade<hubs.length) {
+            stain(m,p.splash.fruit,blade,true,theta,p.size*1.45,true)
+          }
+          continue
+        }
+        if (p.age > p.life || (!p.splash && p.y > 850) || p.x<12 || p.x>929) continue
+      }
       if (p.type && p.bounces && p.y > 866) {
         if (!p.out || p.type === 4) continue
         p.y = 1100
@@ -260,19 +317,49 @@ const Crusher = (() => {
         f.vy += gravity * dt
         f.y += f.vy * dt
         f.x = clamp(f.x + f.vx * dt, 289, 652)
-        f.roll += f.spin * dt
+        f.tilt += f.spin * dt
+        f.roll += f.omega * dt
         if (f.y + f.r >= 710) {
           f.y = 710 - f.r
           if (!f.bounced) {
             f.bounced = true
             f.vy *= -0.34
             f.vx *= -0.58
-            f.spin *= -1.6
+            const side=f.x<470 ? 1 : -1
+            f.spin=side*(0.6+f.random()*0.52)
+            f.omega=1.7+f.random()*0.55
+            f.vx=side*(60+f.random()*58)
             m.shake = 4
             cue('thump')
-          } else grip(f)
+          } else {
+            f.stage='roll'
+            f.seat=710-f.r
+            f.axleStart=m.angle
+            f.contactX=f.x
+          }
         }
         if (f.bounced) load = 19
+      } else if (f.stage==='roll') {
+        // Different tips support the surface as the roller turns. The
+        // changing contact normal rocks the melon and applies sideways torque.
+        let support=-Infinity, lever=0
+        for(let i=0;i<hubs.length;i++) {
+          const tip=toothAt(i,m.angle)
+          const dx=tip.x-f.x
+          if(Math.abs(dx)>f.r*0.84) continue
+          const lift=33*Math.cos(4*tip.theta)-dx*dx/(2*f.r)
+          if(lift>support) {support=lift;lever=dx}
+        }
+        f.tumble=m.angle-f.axleStart
+        f.omega+=(1.56+support*0.019-f.omega)*dt*10
+        f.roll+=f.omega*dt
+        f.vx+=(-lever*3.6-f.vx*4-(f.x-f.contactX)*3)*dt
+        f.x=clamp(f.x+f.vx*dt,290,650)
+        f.spin+=(-lever*0.035-f.spin*4)*dt
+        f.tilt+=dt*(f.spin+f.vx/f.r)
+        f.y+=(f.seat-0.48*support+8-f.y)*dt*20
+        load=22+Math.max(0,support)*0.36
+        if(f.tumble>1.27) grip(f)
       } else load = feed(m, f, dt, rotation, cue)
     }
     m.load += (load - m.load) * (1 - Math.exp(-dt * 7))

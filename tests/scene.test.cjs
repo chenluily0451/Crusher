@@ -21,6 +21,9 @@ function crush(x, seed, initialAngle = 0) {
         impact = {
           contact: m.fruit.contact,
           blade: m.fruit.blade,
+          center: m.fruit.x,
+          radius: m.fruit.r,
+          bite: m.fruit.bites[0],
           cracks: m.fruit.bites.map(b=>b.tear),
           velocity: m.pieces.map(p=>p.vx)
         }
@@ -51,7 +54,12 @@ test('the point of release and rotor phase influence contact', () => {
   const left=crush(312,157)
   const right=crush(629,157)
   assert.ok(left.blade < right.blade)
-  assert.ok(left.contact < 400 && right.contact > 540)
+  assert.ok(left.center < 400 && right.center > 540)
+  for(const impact of [left,right]) {
+    const {blade,angle,x,y}=impact.bite
+    assert.equal(impact.contact,toothAt(blade,angle).x)
+    assert.ok(Math.hypot(x,y)<=impact.radius+1)
+  }
   assert.notEqual(left.contact,crush(312,157,0.6).contact)
 })
 
@@ -80,6 +88,7 @@ test('many consecutive drops do not accumulate debris indefinitely', () => {
     assert.equal(m.fruit,null)
     assert.equal(m.pieces.length,0)
     assert.ok(m.tray.length<=36)
+    assert.ok(m.coating.length>0 && m.coating.length<=56)
   }
 })
 
@@ -149,12 +158,58 @@ test('a stopped shaft cannot cut deeper and slow motion preserves the same bite'
   const normal=machine(), slow=machine()
   for (const m of [normal,slow]) drop(m,340,255,seeded(611))
   slow.speed=0.42
-  advance(normal,2.1)
-  advance(slow,5)
+  advance(normal,3.15)
+  advance(slow,7.5)
   assert.ok(normal.fruit.teeth>1)
   assert.deepEqual(normal.fruit.columns,slow.fruit.columns)
   const snapshot=JSON.stringify(normal.fruit)
   normal.speed=0
   advance(normal,2)
   assert.equal(JSON.stringify(normal.fruit),snapshot)
+})
+
+test('roller support turns and rocks the melon before the first puncture', () => {
+  const m=machine()
+  drop(m,350,260,seeded(125))
+  const f=m.fruit
+  const start=f.roll
+  const heights=[]
+  for(let i=0;i<400 && !f.teeth;i++) {
+    advance(m,1/120)
+    if(f.stage==='roll') {
+      assert.equal(f.teeth,0)
+      heights.push(f.y)
+    }
+  }
+  assert.ok(heights.length>60)
+  assert.ok(Math.max(...heights)-Math.min(...heights)>8)
+  assert.ok(f.roll-start>Math.PI/2)
+  assert.ok(f.teeth>0)
+  advance(m,0.6)
+  assert.ok(f.omega<0.01)
+})
+
+test('pulp compresses into the throat, both shafts retain material and reset cleans it', () => {
+  const state=initialState()
+  const m=state.machine
+  drop(m,470,200,seeded(519))
+  let compressed=false, wet=false
+  for(let i=0;i<840;i++) {
+    advance(m,1/120)
+    compressed ||= m.pieces.some(p=>p.track?.strand && p.compression<0.5)
+    wet ||= m.pieces.some(p=>p.jet && p.previous && Number.isFinite(p.floor))
+  }
+  assert.ok(compressed && wet)
+  assert.equal(m.fruit,null)
+  assert.equal(m.pieces.length,0)
+  assert.ok(m.coating.some(mark=>mark.liquid))
+  assert.ok(m.coating.some(mark=>!mark.liquid && mark.front))
+  assert.ok(m.coating.some(mark=>!mark.liquid && !mark.front))
+  const retained=m.coating.map(mark=>[mark.blade,mark.front,mark.local])
+  const a=m.angle
+  advance(m,6)
+  assert.ok(m.angle>a+Math.PI*2)
+  assert.deepEqual(m.coating.map(mark=>[mark.blade,mark.front,mark.local]),retained)
+  change(state,'back')
+  assert.equal(state.machine.coating.length,0)
 })
