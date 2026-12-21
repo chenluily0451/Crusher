@@ -1,0 +1,31 @@
+.gitignore
+  s_31a42da6f2e4f2::t_8cad26337204c8 4
+README.md
+  s_31a42da6f2e4f2::t_eb74ca6ceddac0 25-28
+tests/webview.test.cjs
+  s_31a42da6f2e4f2::t_eb74ca6ceddac0 1-54
+minigame/rollers.js
+  s_31a42da6f2e4f2::t_ddc78a5e87f3db 16
+index.html
+  s_31a42da6f2e4f2::t_b9b1f60574343b 7,16-19,25-41,48-50,52-54,57-89,99-103
+build-pages.cjs
+  s_31a42da6f2e4f2::t_8cad26337204c8 1-34
+minigame/scene.js
+  s_31a42da6f2e4f2::t_ddc78a5e87f3db 1-3,195,199,207,665,667,729-736
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1d8346272372aab113791a6e32363dcf9ed378d3",
+  "prompts": {},
+  "sessions": {
+    "s_31a42da6f2e4f2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a297a0-c4e0-7c61-9e27-67ee0dd31bf0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "chenlu <lu.chen@atrenew.com>"
+    }
+  }
+}
