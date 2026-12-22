@@ -13,15 +13,20 @@ function resize() {
 }
 resize()
 wx.onWindowResize(resize)
-wx.onTouchStart(({ touches }) => {
+function positions(event,action) {
+  for(const t of event.changedTouches||event.touches||[]) action(t.clientX,t.clientY,t.identifier)
+}
+function release(event,cancel) {
+  if(!event || !event.changedTouches) return cancel?preview.cancelAll():preview.up()
+  for(const t of event.changedTouches) preview.up(cancel,t.identifier)
+}
+wx.onTouchStart(event => {
   sound.unlock()
-  if (touches.length) preview.down(touches[0].clientX, touches[0].clientY)
+  positions(event,preview.down)
 })
-wx.onTouchMove(({ touches }) => {
-  if (touches.length) preview.move(touches[0].clientX, touches[0].clientY)
-})
-wx.onTouchEnd(() => preview.up())
-wx.onTouchCancel(() => preview.up(true))
+wx.onTouchMove(event => positions(event,preview.move))
+wx.onTouchEnd(event => release(event,false))
+wx.onTouchCancel(event => release(event,true))
 wx.onHide(() => preview.visibility(false))
 wx.onShow(() => preview.visibility(true))
 preview.loaded.catch(error => wx.showModal({ title: '加载失败', content: error.message, showCancel: false }))

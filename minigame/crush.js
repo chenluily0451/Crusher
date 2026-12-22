@@ -2,6 +2,8 @@
 // share an angle, with opposite winding. Positive depth faces the player.
 const Crusher = (() => {
   const media=typeof Materials!=='undefined'?Materials:require('./materials.js')
+  const contacts=typeof Contacts!=='undefined'?Contacts:require('./contacts.js')
+  const capacity=4
   const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v))
   const smooth = t => clamp(t) ** 2 * (3 - 2 * clamp(t))
   const gravity = 2380
@@ -24,15 +26,48 @@ const Crusher = (() => {
   }
 
   function machine() {
-    return { angle: 0, load: 0, pieces: [], tray: [], coating: [], shake: 0, fruit: null, speed: 1,
+    return { angle: 0, load: 0, pieces: [], tray: [], coating: [], shake: 0, bodies: [], speed: 1,
+      get fruit() { return this.bodies[0]||null },
+      collisions:0,full:0,
       history:[], drive:1, effects:[] }
   }
 
-  function drop(m, x, y = 265, random = Math.random, item=0) {
-    if(m.fruit) return
-    if(item) return media.drop(m,item,x,y,random)
+  function drop(m, x, y = 265, random = Math.random, item=0, held=false) {
+    if(m.bodies.length>=capacity) {
+      m.full=0.9
+      return null
+    }
+    const f=item ? media.drop(m,item,x,y,random) : melon(m,x,y,random)
+    f.held=held
+    m.bodies.push(f)
+    if(!held) release(m,f)
+    return f
+  }
+
+  function release(m,f,cancel=false) {
+    const index=m.bodies.indexOf(f)
+    if(index===-1) return
+    if(cancel) {
+      m.bodies.splice(index,1)
+      return
+    }
+    f.held=false
+    const item=f.item||0
+    const options=item?f.profile.events:events
+    const last=item?m.history[item]:m.lastEvent
+    if(f.event===last) {
+      const choices=options.filter(e=>e!==last)
+      f.event=choices[Math.floor((f.rnd||f.random)()*choices.length)]
+    }
+    if(item) m.history[item]=f.event
+    else m.lastEvent=f.event
+    if(m.bodies.length===1) m.tray=m.tray.slice(-18)
+    contacts.place(m,f)
+  }
+
+  function melon(m,x,y,random) {
     const r = 186 + random() * 29
-    m.fruit = {
+    const f = {
       x: clamp(x, 312, 629), y: clamp(y, 120, 600 - r), r,
       vx: (random() - 0.5) * 110, vy: 0, spin: random() * 0.64 - 0.32,
       tilt: random() * 0.46 - 0.23, roll: 0.23, tumble: 0, omega: 0, stage: 'fall', bounced: false,
@@ -40,11 +75,10 @@ const Crusher = (() => {
     }
     // Draw once per melon, not per frame. A cancelled drag doesn't consume a turn.
     const choices = events.filter(name => name !== m.lastEvent)
-    const f = m.fruit
     f.event = choices[Math.floor(random()*choices.length)]
     f.trigger = 0.36 + random()*0.54
     f.pace = 0.9 + random()*0.2
-    m.tray = m.tray.slice(-18)
+    return f
   }
 
   // In the fruit's frame of reference, keep two independent lower contours.
@@ -270,7 +304,7 @@ const Crusher = (() => {
       } else load+=feed(m,h,dt,rotation,cue)*0.52
     }
     f.remaining=f.halves[0].remaining+f.halves[1].remaining
-    if(f.halves.every(h=>h.stage==='gone')) m.fruit=null
+    if(f.halves.every(h=>h.stage==='gone')) f.stage='gone'
     return load
   }
 
@@ -356,7 +390,7 @@ const Crusher = (() => {
       f.surge*=Math.exp(-dt*5)
       f.squeeze*=Math.exp(-dt*15)
     }
-    f.feed += rotation * (f.teeth ? 117*pull : 48)
+    f.feed += rotation * (f.teeth ? 117*pull : 48)*(1+0.3*(f.press||0))
     f.y = f.startY + f.feed
     f.x += dt * (f.tug*7 + (f.startX-f.x)*1.5)
     for (let i=0; i<hubs.length; i++) catchTooth(f,m.angle,i,toothAt(i,m.angle))
@@ -376,8 +410,7 @@ const Crusher = (() => {
           size:clamp(h+12,19,53),vx:(f.random()-0.5)*95,vy:110,
           angle:f.random()*6,spin:f.random()*7-3,age:0,bounces:0,floor:841,out:true})
       }
-      if(f.side) f.stage='gone'
-      else m.fruit=null
+      f.stage='gone'
     }
     return load
   }
@@ -461,65 +494,97 @@ const Crusher = (() => {
     m.pieces.length = n
   }
 
-  function step(m, dt, cue) {
-    const f = m.fruit
-    if(!f || f.item!==5 || f.stage==='fall') m.drive+=(1-m.drive)*Math.min(1,dt*9)
-    const rotation = dt * (1.63 - m.load * 0.0094)*m.drive
-    m.angle += rotation
-    m.shake *= Math.exp(-12 * dt)
-    let load = 0
-    if(f && f.item) load=media.step(m,f,dt,rotation,cue,Crusher)
-    else if (f) {
-      if (f.stage === 'fall') {
-        f.vy += gravity * dt
-        f.y += f.vy * dt
-        f.x = clamp(f.x + f.vx * dt, 289, 652)
-        f.tilt += f.spin * dt
-        f.roll += f.omega * dt
-        if (f.y + f.r >= 710) {
-          f.y = 710 - f.r
-          if (!f.bounced) {
-            m.lastEvent=f.event
-            f.bounced = true
-            f.vy *= -0.34
-            f.vx *= -0.58
-            const side=f.x<470 ? 1 : -1
-            f.spin=side*(0.6+f.random()*0.52)
-            f.omega=1.7+f.random()*0.55
-            f.vx=side*(60+f.random()*58)
-            m.shake = 4
-            cue('thump')
-          } else {
-            f.stage='roll'
-            f.seat=710-f.r
-            f.axleStart=m.angle
-            f.contactX=f.x
-          }
+  function advanceBody(m,f,dt,rotation,cue) {
+    if(f.item) return media.step(m,f,dt,rotation,cue,Crusher)
+    let load=0
+    if (f.stage === 'fall') {
+      f.vy += gravity * dt
+      f.y += f.vy * dt
+      f.x = clamp(f.x + f.vx * dt, 64+f.r, 877-f.r)
+      f.tilt += f.spin * dt
+      f.roll += f.omega * dt
+      if (f.y + f.r >= 710) {
+        f.y = 710 - f.r
+        if (!f.bounced) {
+          f.bounced = true
+          f.vy *= -0.34
+          f.vx *= -0.58
+          const side=f.x<470 ? 1 : -1
+          f.spin=side*(0.6+f.random()*0.52)
+          f.omega=1.7+f.random()*0.55
+          f.vx=side*(60+f.random()*58)
+          m.shake = 4
+          cue('thump')
+        } else {
+          f.stage='roll'
+          f.vy=0
+          f.seat=710-f.r
+          f.axleStart=m.angle
+          f.contactX=f.x
         }
-        if (f.bounced) load = 19
-      } else if (f.stage==='roll') {
-        // Different tips support the surface as the roller turns. The
-        // changing contact normal rocks the melon and applies sideways torque.
-        let support=-Infinity, lever=0
-        for(let i=0;i<hubs.length;i++) {
-          const tip=toothAt(i,m.angle)
-          const dx=tip.x-f.x
-          if(Math.abs(dx)>f.r*0.84) continue
-          const lift=33*Math.cos(4*tip.theta)-dx*dx/(2*f.r)
-          if(lift>support) {support=lift;lever=dx}
-        }
-        f.tumble=m.angle-f.axleStart
-        f.omega+=(1.56+support*0.019-f.omega)*dt*10
-        f.roll+=f.omega*dt
-        f.vx+=(-lever*3.6-f.vx*4-(f.x-f.contactX)*3)*dt
-        f.x=clamp(f.x+f.vx*dt,290,650)
-        f.spin+=(-lever*0.035-f.spin*4)*dt
-        f.tilt+=dt*(f.spin+f.vx/f.r)
-        f.y+=(f.seat-0.48*support+8-f.y)*dt*20
-        load=22+Math.max(0,support)*0.36
-        if(f.tumble>1.27) grip(f)
-      } else load = feed(m, f, dt, rotation, cue)
+      }
+      if (f.bounced) load = 19
+    } else if (f.stage==='roll') {
+      // Different tips support the surface as the roller turns. The
+      // changing contact normal rocks the melon and applies sideways torque.
+      let support=-Infinity, lever=0
+      for(let i=0;i<hubs.length;i++) {
+        const tip=toothAt(i,m.angle)
+        const dx=tip.x-f.x
+        if(Math.abs(dx)>f.r*0.84) continue
+        const lift=33*Math.cos(4*tip.theta)-dx*dx/(2*f.r)
+        if(lift>support) {support=lift;lever=dx}
+      }
+      f.tumble=m.angle-f.axleStart
+      f.omega+=(1.56+support*0.019-f.omega)*dt*10
+      f.roll+=f.omega*dt
+      f.vx+=(-lever*3.6-f.vx*4-(f.x-f.contactX)*3)*dt
+      f.x=clamp(f.x+f.vx*dt,64+f.r,877-f.r)
+      f.spin+=(-lever*0.035-f.spin*4)*dt
+      f.tilt+=dt*(f.spin+f.vx/f.r)
+      f.y+=(f.seat-0.48*support+8-f.y)*dt*20
+      load=22+Math.max(0,support)*0.36
+      if(f.tumble>1.27) grip(f)
+    } else load = feed(m, f, dt, rotation, cue)
+    return load
+  }
+
+  function step(m,dt,cue) {
+    let drive=1
+    for(const f of m.bodies) {
+      if(f.item===5 && f.stage==='grip') {
+        const target=f.release?-1.1:f.event==='jam'?0:f.event==='grind'?0.36:0.13
+        drive=Math.min(drive,target)
+      }
     }
+    m.drive+=(drive-m.drive)*dt*(drive>=0&&drive<1?6:9)
+    const rotation=dt*(1.63-m.load*0.0094)*m.drive
+    m.angle+=rotation
+    m.shake*=Math.exp(-12*dt)
+    m.full=Math.max(0,m.full-dt)
+    let spare=1,active=0
+    for(const f of m.bodies) {
+      if(!f.held) {
+        // The shaft is shared. Reverse clears steel without cutting fresh
+        // notches into neighbours or undoing material already removed.
+        const stopped=rotation<=0 && f.item!==5 && f.stage!=='fall'
+        const resistance=stopped?0:advanceBody(m,f,dt,Math.max(0,rotation),cue)
+        spare*=1-clamp((resistance+8*(f.press||0))/100)
+        for(const part of f.halves||[f]) {
+          if(part.press) part.press*=Math.exp(-dt*9)
+          if(part.squeezeDepth) part.squeezeDepth*=Math.exp(-dt*8)
+          if(part.cooldown>0) part.cooldown-=dt
+        }
+      }
+      if(f.stage!=='gone') m.bodies[active++]=f
+    }
+    m.bodies.length=active
+    if(active>1) contacts.solve(m,dt,(a,b,hit,speed)=>{
+      m.collisions++
+      m.shake=Math.max(m.shake,Math.min(6,speed/175))
+      media.impact(m,a,b,hit,speed,cue)
+    })
+    const load=100*(1-spare)
     m.load += (load - m.load) * (1 - Math.exp(-dt * 7))
     debris(m, dt)
     if(m.effects.length) media.debris(m,dt,Crusher)
@@ -530,6 +595,6 @@ const Crusher = (() => {
     const steps = Math.ceil(dt * m.speed * 120)
     for (let i = 0; i < steps; i++) step(m, dt * m.speed / steps, cue)
   }
-  return { machine, drop, advance, hubs, phase, clamp, smooth, toothAt, skew, tipRadius, rearY }
+  return { machine, drop, release, capacity, strain:contacts.strain, advance, hubs, phase, clamp, smooth, toothAt, skew, tipRadius, rearY }
 })()
 if (typeof module !== 'undefined') module.exports = Crusher

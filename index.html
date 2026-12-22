@@ -40,6 +40,7 @@
   var bootTimer = setTimeout(function () { showRetry('加载时间较长，可以继续等待或重试') }, 15000)
 </script>
 <script src="minigame/materials.js"></script>
+<script src="minigame/contacts.js"></script>
 <script src="minigame/crush.js"></script>
 <script src="minigame/rollers.js"></script>
 <script src="minigame/sound.js"></script>
@@ -60,34 +61,40 @@
   else window.addEventListener('resize', updateSize)
   if (window.PointerEvent) {
     screenCanvas.addEventListener('pointerdown', e => {
-      if (!e.isPrimary || e.button !== 0) return
+      if (e.button !== 0) return
       sound.unlock()
       if (screenCanvas.setPointerCapture) screenCanvas.setPointerCapture(e.pointerId)
-      preview.down(e.offsetX, e.offsetY)
+      preview.down(e.offsetX, e.offsetY, e.pointerId)
     })
     screenCanvas.addEventListener('pointermove', e => {
-      if (e.isPrimary) preview.move(e.offsetX,e.offsetY)
+      preview.move(e.offsetX,e.offsetY,e.pointerId)
     })
     screenCanvas.addEventListener('pointerup', e => {
-      if (e.isPrimary) preview.up()
+      preview.up(false,e.pointerId)
     })
     for (const event of ['pointercancel','lostpointercapture']) {
-      screenCanvas.addEventListener(event, e => { if (e.isPrimary) preview.up(true) })
+      screenCanvas.addEventListener(event, e => { preview.up(true,e.pointerId) })
     }
   } else {
     function touch(e) {
       e.preventDefault()
-      const finger=e.touches[0]
-      if (!finger || e.touches.length!==1) return
       const rect=screenCanvas.getBoundingClientRect()
       if (e.type==='touchstart') sound.unlock()
       const action=e.type==='touchstart' ? preview.down : preview.move
-      action(finger.clientX-rect.left, finger.clientY-rect.top)
+      const changed=e.changedTouches||e.touches
+      for(let i=0;i<changed.length;i++) {
+        const finger=changed[i]
+        action(finger.clientX-rect.left, finger.clientY-rect.top, finger.identifier)
+      }
     }
     screenCanvas.addEventListener('touchstart',touch,{passive:false})
     screenCanvas.addEventListener('touchmove',touch,{passive:false})
-    screenCanvas.addEventListener('touchend',()=>preview.up())
-    screenCanvas.addEventListener('touchcancel',()=>preview.up(true))
+    function finishTouch(e) {
+      if(!e || !e.changedTouches) return preview.up(e && e.type==='touchcancel')
+      for(let i=0;i<e.changedTouches.length;i++) preview.up(e.type==='touchcancel',e.changedTouches[i].identifier)
+    }
+    screenCanvas.addEventListener('touchend',finishTouch)
+    screenCanvas.addEventListener('touchcancel',finishTouch)
   }
   document.addEventListener('visibilitychange', () => {
     preview.visibility(!document.hidden)

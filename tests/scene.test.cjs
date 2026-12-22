@@ -63,7 +63,7 @@ test('the point of release and rotor phase influence contact', () => {
   assert.notEqual(left.contact,crush(312,157,0.6).contact)
 })
 
-test('all six slots support replay, slow motion and reset without dropping a second item', () => {
+test('all six slots support mixing, replay, slow motion and reset', () => {
   const s=initialState()
   change(s,'cycle')
   change(s,'next')
@@ -77,7 +77,9 @@ test('all six slots support replay, slow motion and reset without dropping a sec
     assert.equal(s.item,i)
     const body=s.machine.fruit
     assert.equal(body.item,i)
-    change(s,0)
+    change(s,'cycle')
+    assert.equal(s.machine.bodies.length,2)
+    assert.equal(s.machine.bodies[1].item,i)
     assert.equal(s.machine.fruit,body)
     change(s,'next')
     assert.equal(s.machine.speed,0.42)

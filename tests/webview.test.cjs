@@ -36,6 +36,18 @@ test('web preview starts with injected require, no ResizeObserver and touch-only
   listeners.touchstart({type:'touchstart',preventDefault(){},touches:[{clientX:190,clientY:260}]})
   listeners.touchend()
   assert.equal(context.machine.fruit.stage,'fall')
+  const fingers=[
+    {identifier:17,clientX:100,clientY:718},
+    {identifier:32,clientX:225,clientY:718}
+  ]
+  listeners.touchstart({type:'touchstart',preventDefault(){},changedTouches:fingers})
+  const bodies=context.machine.bodies
+  assert.equal(bodies.length,3)
+  listeners.touchend({type:'touchend',changedTouches:[fingers[1]]})
+  assert.ok(bodies[1].held && !bodies[2].held)
+  listeners.touchcancel({type:'touchcancel',changedTouches:[fingers[0]]})
+  assert.equal(bodies.length,2)
+  assert.equal(bodies[1].item,3)
 })
 
 test('a failed packed texture falls back once and reports the missing original', async () => {

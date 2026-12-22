@@ -480,7 +480,9 @@ function cutterScene(c, images, state) {
   const m = state.machine
   const t = m.angle
   rollers.draw(c,images.machine,m,false,physics,images.pulp)
-  const bodies=m.fruit ? m.fruit.halves || [m.fruit] : []
+  const bodies=[]
+  for(const f of m.bodies) bodies.push(...(f.halves||[f]))
+  bodies.sort((a,b)=>Number(a.held||0)-Number(b.held||0)||a.y-b.y)
   for (const f of bodies) {
     if(f.stage==='gone') continue
     c.save()
@@ -500,6 +502,10 @@ function cutterScene(c, images, state) {
     for(let i=48;i>=0;i--) c.lineTo(i*20,844+11*Math.sin(i*17+t*15))
     c.closePath()
     c.clip()
+    if(f.squeezeDepth>0.001) {
+      const [a,b,d]=physics.strain(f)
+      c.transform(a,b,b,d,(1-a)*f.x-b*f.y,(1-d)*f.y-b*f.x)
+    }
     if(f.item) surfaces.body(c,images.items,f,sprite)
     else melon(c,images,f,t)
     c.restore()
@@ -536,7 +542,7 @@ function render(canvas, images, state, l, dpr, browser) {
   c.imageSmoothingEnabled = true
   c.save()
   const m=state.machine
-  const shakePhase=m.fruit && m.fruit.rumble || 0
+  const shakePhase=m.bodies.reduce((peak,f)=>Math.max(peak,f.rumble||0),0)
   c.translate(m.shake*Math.sin(m.angle*92+shakePhase), l.y+m.shake*Math.sin(m.angle*130+shakePhase))
   const head = l.y + l.top / l.scale
   if (head > 0) {
@@ -582,6 +588,16 @@ function render(canvas, images, state, l, dpr, browser) {
   c.restore()
   if (!state.clean) {
     coin(c)
+    c.save()
+    const count=m.bodies.length
+    const full=count===physics.capacity
+    const label=!count?'可混投 '+physics.capacity+' 件':full&&m.full>0?'料斗已满':'投料  '+count+' / '+physics.capacity
+    box(c,376,30,189,56,28,'rgba(12,13,15,.82)',full?'#ffb747':'#797877',2)
+    c.fillStyle=full?'#ffc466':'#ffebc3'
+    c.font='bold 27px sans-serif'
+    c.textAlign='center'
+    c.fillText(label,470,68)
+    c.restore()
     inventory(c, images.items, state.item, l)
     if (browser) {
       // Web preview only. WeChat draws its own capsule.
@@ -610,7 +626,6 @@ function change(state, action, x=470, y=244) {
     state.machine.speed=state.machine.speed===1 ? 0.42 : 1
     state.paused=false
   } else {
-    if (state.machine.fruit) return
     if (typeof action==='number') state.item=action
     state.paused=false
     physics.drop(state.machine,x,y,Math.random,state.item)
@@ -638,7 +653,8 @@ function actionAt(l, x, y, browser) {
 function mount(canvas, createImage, prefix, browser = false, cue = () => {}, packed = {}) {
   const state=initialState()
   const images={rind:makeRind(browser)}
-  let l,dpr,ready=false,previous,drag,hidden=false
+  let l,dpr,ready=false,previous,hidden=false
+  const drags=new Map()
   function draw() {
     if (l && ready) render(canvas, images, state, l, dpr, browser)
   }
@@ -647,7 +663,7 @@ function mount(canvas, createImage, prefix, browser = false, cue = () => {}, pac
     if (hidden) return
     const dt=previous==null ? 0 : Math.min(0.065, (now-previous)/1000)
     previous=now
-    if (!state.paused && !drag) {
+    if (!state.paused) {
       physics.advance(state.machine,dt,cue)
       draw()
     }
@@ -661,39 +677,50 @@ function mount(canvas, createImage, prefix, browser = false, cue = () => {}, pac
     draw()
   }
   function activate(action,x,y) {
-    if (!ready || action==null || drag) return
+    if (!ready || action==null) return
+    if(action==='back') drags.clear()
     change(state,action,x,y)
     draw()
   }
   function point(x,y) {
     return [(x-l.left)/l.scale,(y-l.top)/l.scale-l.y]
   }
-  function down(x,y) {
-    if (!ready || drag) return
+  function down(x,y,id=0) {
+    if (!ready || drags.has(id)) return
     const action=actionAt(l,x,y,browser)
-    if ((action==='cycle' || typeof action==='number') && !state.machine.fruit) {
-      drag={x,y,slot:typeof action==='number'}
-      if(drag.slot) state.item=action
-      move(x,y)
-    } else activate(action)
+    const slot=typeof action==='number'
+    if(action!=='cycle' && !slot) return activate(action)
+    const m=state.machine
+    const item=slot?action:state.item
+    const f=physics.drop(m,470,265,Math.random,item,true)
+    if(!f) {draw();return}
+    state.item=item
+    const peers=m.bodies.filter(p=>p!==f)
+    const center=peers.reduce((total,p)=>total+p.x,0)/Math.max(1,peers.length)
+    const lane=!peers.length?470:center<470?646:295
+    drags.set(id,{f,x,y,slot,lane})
+    move(x,y,id)
   }
-  function move(x,y) {
-    if (!drag) return
+  function move(x,y,id=0) {
+    const drag=drags.get(id)
+    if(!drag) return
     const [px,py]=point(x,y)
     const tap=drag.slot && Math.hypot(x-drag.x,y-drag.y)<10
-    if (!state.machine.fruit) physics.drop(state.machine,470,265,Math.random,state.item)
-    const f=state.machine.fruit
-    f.x=tap?470:physics.clamp(px,312,629)
+    const f=drag.f
+    f.x=tap?drag.lane:physics.clamp(px,64+f.r,877-f.r)
     f.y=tap?244:physics.clamp(py,120,600-f.r)
     draw()
   }
-  function up(cancel=false) {
-    if (!drag) return
-    if (cancel) state.machine.fruit=null
-    drag=null
-    state.paused=false
-    previous=null
+  function up(cancel=false,id=0) {
+    const drag=drags.get(id)
+    if(!drag) return
+    drags.delete(id)
+    physics.release(state.machine,drag.f,cancel)
+    if(!cancel) state.paused=false
     draw()
+  }
+  function cancelAll() {
+    for(const id of drags.keys()) up(true,id)
   }
   const loaded = Promise.all(Object.keys(ASSETS).map(key => new Promise((resolve, reject) => {
     const image = images[key] = createImage()
@@ -707,14 +734,14 @@ function mount(canvas, createImage, prefix, browser = false, cue = () => {}, pac
     } : fail
     image.src = packed[key] || original
   }))).then(() => { ready=true;draw();if (!hidden) raf=requestAnimationFrame(frame) })
-  return { resize, loaded, activate, down, move, up,
+  return { resize, loaded, activate, down, move, up, cancelAll,
     visibility(visible) {
       if (visible === !hidden) return
       hidden=!visible
       previous=null
       if (hidden) {
         cancelAnimationFrame(raf)
-        up(true)
+        cancelAll()
       } else if (ready) raf=requestAnimationFrame(frame)
     }
   }

@@ -81,14 +81,13 @@ const Materials = (() => {
     const angle=(item===4 ? Math.PI+0.24 : item===2 ? -0.18 : 0)+(rnd()-0.5)*0.32
     const cells=partition(hull,profile.cells,rnd)
     const area=cells.reduce((sum,c)=>sum+c.area,0)
-    m.fruit={item,event,profile,rnd,size,hull,cells,area,r:size*0.4,
+    return {item,event,profile,rnd,size,hull,cells,area,r:size*0.4,
       x:clamp(x,310,630),y:clamp(y,155,395),vx:(rnd()-0.5)*130,vy:0,
       spin:(rnd()-0.5)*0.88,angle,sx:1,sy:1,stage:'fall',bounces:0,
       hits:0,work:0,feed:0,pressure:0,compression:0,elastic:0,tip:null,
       threshold:0.84+rnd()*0.32,bites:[],scars:[],debt:0,fluid:1,flash:0,
       loose:0,gripTime:0,release:0,rumble:0,bend:0,
       shell:item===3?hull.map(()=>({depth:0,speed:0})):null}
-    m.tray=m.tray.slice(-18)
   }
 
   function transform(f,x,y,angle=f.angle) {
@@ -218,13 +217,31 @@ const Materials = (() => {
     else cue('clang')
   }
 
+  function impact(m,a,b,h,speed,cue) {
+    const pair=[a,b]
+    for(const f of pair) {
+      if((f.item===1||f.item===2) && speed>360) {
+        scar(f,{at:h.x,y:h.y})
+        shower(m,f,f.item===1?'ice':'glass',h.x,h.y,5,Math.min(590,speed*0.53))
+        for(const cell of f.cells) {
+          if(cell.free) continue
+          const [x,y]=transform(f,cell.x,cell.y)
+          cell.stress+=clamp(1-Math.hypot(x-h.x,y-h.y)/116)*speed/1200
+        }
+      }
+      if(f.item===3) f.elastic+=clamp(speed/700,0,1.5)
+    }
+    const has=item=>a.item===item||b.item===item
+    cue(has(5)?'clang':has(1)?'ice':has(2)?'glass':has(3)?'bounce':'thump')
+  }
+
   function flight(m,f,dt,cue,engine) {
     const p=f.profile
     f.vy+=gravity*dt
     f.y+=f.vy*dt
     f.x+=f.vx*dt
-    if(f.x<296||f.x>645) {
-      f.x=clamp(f.x,296,645)
+    if(f.x<64+f.r||f.x>877-f.r) {
+      f.x=clamp(f.x,64+f.r,877-f.r)
       f.vx*=-0.5
     }
     f.angle+=f.spin*dt
@@ -232,7 +249,6 @@ const Materials = (() => {
     if(!hit||hit.depth<0||f.vy<=0) return 0
     f.y-=hit.depth
     f.tip=hit
-    m.history[f.item]=f.event
     const arm=hit.at-f.x
     const inertia=p.mass*f.r*f.r*0.55
     const velocity=Math.max(0,f.vy+f.spin*arm)
@@ -281,16 +297,13 @@ const Materials = (() => {
         f.spin=-2.9
         shower(m,f,'spark',h.at,h.y,22,1100)
       }
-      m.drive+=(-1.1-m.drive)*dt*9
       f.vy+=gravity*dt
       f.y+=f.vy*dt
       f.x+=f.vx*dt
       f.angle+=f.spin*dt
-      if(f.y+f.r<0||f.vy>=0) m.fruit=null
+      if(f.y+f.r<0||f.vy>=0) f.stage='gone'
       return 8
     }
-    const speed=jam?0:grind?0.36:0.13
-    m.drive+=(speed-m.drive)*dt*6
     f.spin+=(m.drive*4-f.spin)*dt*8
     f.angle+=f.spin*dt
     f.y=f.anchor+Math.sin(f.rumble)*3
@@ -366,7 +379,7 @@ const Materials = (() => {
           load=Math.max(load,(v+progress*(t-v)-tip.y)*near)
         }
       }
-      cell.stress+=rotation*(0.4+f.pressure)*load/21
+      cell.stress+=rotation*(0.4+f.pressure+0.7*(f.press||0))*load/21
       if(f.item===4 && !f.open) continue
       if(cell.stress>cell.strength||y>825) {
         separate(m,f,cell,ice?63:phone?42:19)
@@ -403,13 +416,13 @@ const Materials = (() => {
     if(f.item===5) return steel(m,f,dt,cue)
     const ball=f.item===3, tube=f.item===4
     const leak=f.event==='leak'
-    const force=clamp((m.angle-f.startAngle)*1.25)
+    const force=clamp((m.angle-f.startAngle)*1.25+0.65*(f.press||0))
     f.pressure+=(force-f.pressure)*dt*8
     f.work+=rotation*(0.24+f.pressure)*f.threshold
     f.spin*=Math.exp(-dt*4)
     f.angle+=f.spin*dt
     f.vx+=(clamp((f.tip.at-f.x)*0.23,-45,45)-f.vx)*dt*6
-    f.x=clamp(f.x+f.vx*dt,294,647)
+    f.x=clamp(f.x+f.vx*dt,64+f.r,877-f.r)
     if(ball) {
       if(leak && !f.open && f.pressure>0.52) {
         f.open=true
@@ -444,7 +457,7 @@ const Materials = (() => {
       ball?(leak?2.03:f.event==='rebound'?0.95:0.72):tube?3.03:2.84
     if(f.work>limit*f.threshold*f.threshold||f.loose===f.cells.length) {
       if(f.loose<f.cells.length) rupture(m,f,cue)
-      m.fruit=null
+      f.stage='gone'
     }
     return 29+f.pressure*(ball?54:tube?25:42)+12*Math.cos(m.angle*4)
   }
@@ -558,6 +571,6 @@ const Materials = (() => {
     }
     m.effects.length=kept
   }
-  return {profiles,drop,step,debris,transform}
+  return {profiles,drop,step,debris,transform,impact}
 })()
 if(typeof module!=='undefined') module.exports=Materials
