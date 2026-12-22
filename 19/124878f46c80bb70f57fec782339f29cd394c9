@@ -1,0 +1,44 @@
+minigame/scene.js
+  s_31a42da6f2e4f2::t_d3cc4b81cbb920 483-485,505-508,545,656-657,666,680-681,688-689,691-698,700-706,709-710,714-719,722-724,737,744
+  s_31a42da6f2e4f2::t_fd76fe4a25170e 591-600,699
+minigame/game.js
+  s_31a42da6f2e4f2::t_d3cc4b81cbb920 16-23,25,27-29
+minigame/contacts.js
+  s_31a42da6f2e4f2::t_11d89d57bdbbfb 72,183,185-189,203-204,210-211
+  s_31a42da6f2e4f2::t_d3cc4b81cbb920 144-152
+  s_31a42da6f2e4f2::t_2f0ae5d06739d6 1-71,73-143,153-182,184,190-202,205-209,212-241
+README.md
+  s_31a42da6f2e4f2::t_ebc0378b1f2709 5-7,33
+  s_31a42da6f2e4f2::t_a9bf4dc1c6f7d5 34
+tests/webview.test.cjs
+  s_31a42da6f2e4f2::t_c988204662df48 39-50
+tests/scene.test.cjs
+  s_31a42da6f2e4f2::t_d5e3ddce9d149b 66,80-82
+tests/contacts.test.cjs
+  s_31a42da6f2e4f2::t_2eb7168060d05f 1-26,30-113
+  s_31a42da6f2e4f2::t_be5ac22d66d414 27-29
+index.html
+  s_31a42da6f2e4f2::t_d3cc4b81cbb920 64,67,70,73,76,84-88,92-97
+  s_31a42da6f2e4f2::t_b03863e6fbd7d4 43
+minigame/crush.js
+  s_31a42da6f2e4f2::t_c047dd6587603d 520
+  s_31a42da6f2e4f2::t_b03863e6fbd7d4 5-6,29-31,35-68,70,81,307,393,413,497-519,521-523,525-576,578-579,581-587,598
+minigame/materials.js
+  s_31a42da6f2e4f2::t_b03863e6fbd7d4 84,220-237,243-244,304,382,419,425,460,574
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "19124878f46c80bb70f57fec782339f29cd394c9",
+  "prompts": {},
+  "sessions": {
+    "s_31a42da6f2e4f2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a297a0-c4e0-7c61-9e27-67ee0dd31bf0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "chenlu <lu.chen@atrenew.com>"
+    }
+  }
+}
